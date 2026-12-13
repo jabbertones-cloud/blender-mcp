@@ -20,6 +20,14 @@ Blender 5.3.0 build 02f0899d78e3. The normal profile, bridge and existing lesson
 - Loopcut poll true but native CANCELLED in headless fixtures; bridge reports 1 cut while geometry unchanged. GUI-context equivalent remains unverified. Current input schema also omits edge_index; slide offset absent.
 - Compiler witnesses: edit mode, missing context, unrelated selected object, stale context boundary, omitted cube size, ignored selection-only context. Keep all expected failures until actual correction; do not relabel them as passed production behavior.
 
+## Follow-up: ordered extrusion vs coordinate identity
+
+- Exact-head ae7efe286f61d311ef84accc8f3366517c7387f4: compiler 8 passed / 6 expected failures; native strict assertion failed for selected-face extrusion on the first exact-head run. Five additional native processes yielded four 19/19 and one 18/19 (same extrusion discrepancy). No release pass.
+- Ten fresh diagnostic processes: seven 20/20, three 19/20, all three mismatches confined to ordered selected-face extrusion. Coordinate-keyed comparison matched in all three discrepant cases, including oriented face cycles, UV corners, material indices, smooth flags and selection. This diagnostic uses rounded unique coordinates on a synthetic fixture only; coincident vertices are explicitly rejected. It does not prove stable element IDs or admit original recording index reuse. Ordered assertion remains strict.
+- Separate installed Blender Replay donor test: exact context capture/apply/capture round trip succeeded on a disposable cube, including active mesh selection. Geometry digest stayed identical after deselection. Native extension blob IDs checked against pinned source. Negative controls exposed that a negative face index selects a face with no warning and an oversized index is silently ignored; therefore donor context restoration is NOT qualified for untrusted raw selection without explicit bounds and topology identity checks.
+- Native fixtures refuse interactive/saved scenes; no normal Blender profile or private recording accessed by either test.
+- Retain the original operator-coverage gaps. No automatic promotion or production modifications.
+
 ## Next candidate contract
 1. Preserve exact before/after context and segment/event indices; ambiguous multi-op windows require review. Distinguish operator observation, mapped candidate, native checkpoint equivalence and human approval. Never infer causation from repeated checkpoint adjacency.
 2. Restore exact indexed selection on disposable scenes with native Blender APIs; validate mode, topology identity, active element, selection bounds and readback. Do not map pixel-based click/box directly to mesh indices without captured context; reject missing context.

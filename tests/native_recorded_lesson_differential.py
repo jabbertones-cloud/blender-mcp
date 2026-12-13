@@ -1,7 +1,11 @@
 # Isolated synthetic geometry differential. No real recordings, saved scenes or UI.
-import bpy, bmesh, math, json, hashlib
+import bpy, bmesh, math, json
 from mathutils import Vector, Euler
 from pathlib import Path
+
+# Refuse to touch a user's interactive or saved scene.
+if not bpy.app.background or bpy.data.filepath:
+    raise RuntimeError('Run on an unsaved disposable background factory scene only')
 # Load exact checked-in trusted bridge functions without starting its socket server.
 import ast
 source = Path(__file__).resolve().parents[1] / "blender_addon/openclaw_blender_bridge.py"
@@ -35,6 +39,27 @@ def seed():
     bpy.ops.object.mode_set(mode='OBJECT')
     return o
 
+def synthetic_coordinate_signature(mesh):
+    """Diagnostic oracle for this unique-coordinate synthetic fixture only.
+    Keep ordered/indexed checks separate: equality here cannot license index reuse.
+    """
+    xyz = [tuple(round(float(n), 6) for n in v.co) for v in mesh.vertices]
+    if len(set(xyz)) != len(xyz):
+        return None
+    def cycle(items):
+        items = tuple(items)
+        return min(items[i:] + items[:i] for i in range(len(items)))
+    edges = sorted((tuple(sorted(xyz[i] for i in e.vertices)), bool(e.select)) for e in mesh.edges)
+    faces = []
+    for f in mesh.polygons:
+        corners = []
+        for i in f.loop_indices:
+            uv = tuple((layer.name, tuple(round(float(n), 6) for n in layer.data[i].uv))
+                       for layer in mesh.uv_layers)
+            corners.append((xyz[mesh.loops[i].vertex_index], uv))
+        faces.append((cycle(corners), f.material_index, bool(f.use_smooth), bool(f.select)))
+    return (sorted((xyz[v.index], bool(v.select)) for v in mesh.vertices), edges, sorted(faces))
+
 def snap(o):
     if o.mode=='EDIT': bpy.ops.object.mode_set(mode='OBJECT')
     m=o.data
@@ -45,7 +70,7 @@ def snap(o):
     surface=(tuple((f.material_index,f.use_smooth) for f in m.polygons),
              tuple((uv.name,tuple(r(x.uv) for x in uv.data)) for uv in m.uv_layers))
     selection=(tuple(v.index for v in m.vertices if v.select),tuple(e.index for e in m.edges if e.select),tuple(f.index for f in m.polygons if f.select))
-    return {"geometry":geo,"surface":surface,"selection":selection,"transform":(r(o.location),r(o.rotation_euler),r(o.scale)),"modifier":tuple((x.type,x.name) for x in o.modifiers),"counts":(len(m.vertices),len(m.edges),len(m.polygons))}
+    return {"geometry":geo,"surface":surface,"selection":selection,"transform":(r(o.location),r(o.rotation_euler),r(o.scale)),"modifier":tuple((x.type,x.name) for x in o.modifiers),"counts":(len(m.vertices),len(m.edges),len(m.polygons)), "coordinate_signature":synthetic_coordinate_signature(m)}
 
 def native(op):
     bpy.ops.object.mode_set(mode='EDIT')
@@ -60,7 +85,10 @@ def compare(name,reference,candidate,expect):
         if isinstance(rb,dict) and 'error' in rb: raise RuntimeError(rb['error'])
         fields={k:x[k]==y[k] for k in ('geometry','surface','selection','transform','modifier')}
         eq=all(fields.values())
-        rows.append({"test":name,"expected_equivalent":expect,"equivalent":eq,"matches":fields,"expected_counts":x['counts'],"actual_counts":y['counts'],"pass":eq==expect})
+        semantic = (x["coordinate_signature"] is not None and
+                    x["coordinate_signature"] == y["coordinate_signature"] and
+                    fields["transform"] and fields["modifier"])
+        rows.append({"test":name,"expected_equivalent":expect,"equivalent":eq,"coordinate_keyed_equivalent":semantic,"matches":fields,"expected_counts":x['counts'],"actual_counts":y['counts'],"pass":eq==expect})
     except Exception as e: rows.append({"test":name,"pass":False,"error":str(e)})
 
 def mesh(action,**kw):
@@ -109,6 +137,12 @@ rows.append({"test":"primitive_omitted_size_is_wrong","pass":not primitive(3.5,2
 # Geometry digest alone is not a selection oracle.
 o=seed(); x=snap(o); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='DESELECT'); bpy.ops.object.mode_set(mode='OBJECT'); y=snap(o)
 rows.append({"test":"same_geometry_different_selection","pass":x["geometry"]==y["geometry"] and x["selection"]!=y["selection"],"geometry_equal":x["geometry"]==y["geometry"],"selection_equal":x["selection"]==y["selection"]})
+# Do not treat coincident coordinate vertices as unambiguous identity.
+reset()
+mesh_data=bpy.data.meshes.new("CoincidentFixture")
+mesh_data.from_pydata([(0,0,0),(0,0,0),(1,0,0)],[],[])
+rows.append({"test":"coordinate_diagnostic_rejects_coincident_vertices","pass":synthetic_coordinate_signature(mesh_data) is None})
+bpy.data.meshes.remove(mesh_data)
 # UI-only poll is checked without attempting to click or launch a UI.
 o=seed(); bpy.ops.object.mode_set(mode='EDIT')
 rows.append({"test":"viewport_operator_poll","pass":True,"select_poll":bool(bpy.ops.view3d.select.poll()),"box_poll":bool(bpy.ops.view3d.select_box.poll()),"loopcut_poll":bool(bpy.ops.mesh.loopcut_slide.poll())})
