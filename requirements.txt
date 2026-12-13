@@ -1,0 +1,16 @@
+# Official MCP Python SDK v1 compatibility pin.
+# The server currently imports mcp.server.fastmcp.FastMCP, which is removed in mcp 2.x.
+# MCP maintainers recommend mcp>=1.28,<2 for projects not yet migrated to MCPServer.
+mcp>=1.28,<2
+pydantic>=2,<3
+PyYAML>=6,<7
+jsonschema>=4.20,<5
+# Read-only Blender Quality Lab API v1, pinned to verified MIT donor source and tests.
+blender-quality-lab @ git+https://github.com/AleBrito124356/blender-quality-lab.git@9b4b0132deb49d17ee9bdf7823cd11fac2f3f2e0
+
+# BSD-3-Clause RQ job registry and Redis transport; native Blender subprocess worker.
+rq==2.12.0
+redis==7.4.1
+
+# MIT-CMU Pillow verifies PNG structure and fully decodes pixels before successful publication.
+Pillow==13.0.0

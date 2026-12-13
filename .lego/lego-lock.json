@@ -1,0 +1,747 @@
+{
+  "components": [
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_blender_guides.py"
+        ]
+      ],
+      "donor_ids": [
+        "dcc-guided",
+        "asedias-recipes"
+      ],
+      "mode": "assembly",
+      "path": "server/blender_mcp_guided.py",
+      "purpose": "Connect retained workflow recipe descriptions to the existing five-tool Blender MCP surface and schemas; no third-party primitive reimplementation.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_render_recovery.py"
+        ]
+      ],
+      "donor_ids": [
+        "dcc-guided",
+        "asedias-recipes",
+        "blender-quality-lab",
+        "rq-render-jobs"
+      ],
+      "mode": "assembly",
+      "path": "server/workflow_guides.py",
+      "purpose": "Connect retained workflow recipe descriptions to the existing five-tool Blender MCP surface and schemas; no third-party primitive reimplementation. Quality Lab read-only saved-scene inspection binds to the typed five-tool guided interface; no donor Python fix execution. Source-pinned RQ handles queued/background native Blender rendering with canonical schema, no user Python or output paths.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_queue.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_render_recovery.py"
+        ]
+      ],
+      "donor_ids": [
+        "dcc-guided",
+        "asedias-recipes",
+        "blender-quality-lab",
+        "rq-render-jobs"
+      ],
+      "mode": "assembly",
+      "path": "server/workflow_rank.py",
+      "purpose": "Connect retained workflow recipe descriptions to the existing five-tool Blender MCP surface and schemas; no third-party primitive reimplementation. Quality Lab read-only saved-scene inspection binds to the typed five-tool guided interface; no donor Python fix execution. Source-pinned RQ handles queued/background native Blender rendering with canonical schema, no user Python or output paths.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_queue.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_blender_guides.py"
+        ]
+      ],
+      "donor_ids": [
+        "blenderwright-tools",
+        "dcc-guided"
+      ],
+      "mode": "assembly",
+      "path": "server/blender_mcp_server.py",
+      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_render_recovery.py"
+        ],
+        [
+          "python3",
+          "tests/benchmark_glb_validation.py"
+        ]
+      ],
+      "donor_ids": [
+        "blenderwright-tools",
+        "dcc-guided",
+        "blender-quality-lab",
+        "rq-render-jobs",
+        "khronos-glb-validator"
+      ],
+      "mode": "assembly",
+      "path": "server/capability_executor.py",
+      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions. Quality Lab read-only saved-scene inspection binds to the typed five-tool guided interface; no donor Python fix execution. Source-pinned RQ handles queued/background native Blender rendering with canonical schema, no user Python or output paths. GLB exports require independent Khronos spec validation and changed-file postconditions.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_queue.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ],
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_gltf_validator_contract.py",
+          "-q"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_blender_guides.py"
+        ]
+      ],
+      "donor_ids": [
+        "blenderwright-tools",
+        "dcc-guided"
+      ],
+      "mode": "assembly",
+      "path": "server/product_animation_tools.py",
+      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_blender_guides.py"
+        ]
+      ],
+      "donor_ids": [
+        "blenderwright-tools",
+        "dcc-guided"
+      ],
+      "mode": "assembly",
+      "path": "blender_addon/compositor_effects.py",
+      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_blender_guides.py"
+        ]
+      ],
+      "donor_ids": [
+        "blenderwright-tools",
+        "dcc-guided"
+      ],
+      "mode": "assembly",
+      "path": "blender_addon/product_compositor.py",
+      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_blender_guides.py"
+        ]
+      ],
+      "donor_ids": [
+        "blenderwright-tools",
+        "dcc-guided"
+      ],
+      "mode": "assembly",
+      "path": "blender_addon/openclaw_blender_bridge.py",
+      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_blender_guides.py"
+        ]
+      ],
+      "donor_ids": [
+        "blenderwright-tools",
+        "dcc-guided"
+      ],
+      "mode": "assembly",
+      "path": "blender_addon/quality_handlers.py",
+      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_blender_guides.py"
+        ]
+      ],
+      "donor_ids": [
+        "blenderwright-tools",
+        "dcc-guided"
+      ],
+      "mode": "glue",
+      "path": "install_addon.sh",
+      "purpose": "Connect the existing add-on installation path to the actual selected Blender executable and ship native helper sidecars.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_blender_guides.py"
+        ]
+      ],
+      "donor_ids": [
+        "blenderwright-tools",
+        "dcc-guided"
+      ],
+      "mode": "glue",
+      "path": "setup.sh",
+      "purpose": "Connect the existing add-on installation path to the actual selected Blender executable and ship native helper sidecars.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_quality_gates.py"
+        ]
+      ],
+      "donor_ids": [
+        "blender-quality-lab"
+      ],
+      "mode": "glue",
+      "path": "server/scene_quality_adapter.py",
+      "purpose": "Thin typed adapter to source-pinned MIT Quality Lab API v1; validates authorized path, opens read-only isolated Blender, reports technical gates without generated Python execution.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_quality_workflow.py",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_render_recovery.py"
+        ]
+      ],
+      "donor_ids": [
+        "blender-quality-lab",
+        "rq-render-jobs"
+      ],
+      "mode": "glue",
+      "path": "requirements.txt",
+      "purpose": "Thin typed adapter to source-pinned MIT Quality Lab API v1; validates authorized path, opens read-only isolated Blender, reports technical gates without generated Python execution. Source-pinned RQ handles queued/background native Blender rendering with canonical schema, no user Python or output paths.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_queue.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_render_recovery.py"
+        ]
+      ],
+      "donor_ids": [
+        "rq-render-jobs"
+      ],
+      "mode": "glue",
+      "path": "server/render_job_paths.py",
+      "purpose": "Glue official RQ redis worker and Blender CLI to saved-scene authorization, JSON job ID and staged atomic PNG publication; core scheduling/retry delegated to RQ.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_queue.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_render_recovery.py"
+        ],
+        [
+          "python3",
+          "tests/benchmark_png_integrity.py"
+        ]
+      ],
+      "donor_ids": [
+        "rq-render-jobs",
+        "pillow-png-integrity"
+      ],
+      "mode": "glue",
+      "path": "server/render_job_cli.py",
+      "purpose": "Glue official RQ redis worker and Blender CLI to saved-scene authorization, JSON job ID and staged atomic PNG publication; core scheduling/retry delegated to RQ.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_queue.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ],
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_artifact.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_render_recovery.py"
+        ]
+      ],
+      "donor_ids": [
+        "rq-render-jobs"
+      ],
+      "mode": "glue",
+      "path": "server/render_jobs_worker.py",
+      "purpose": "Glue official RQ redis worker and Blender CLI to saved-scene authorization, JSON job ID and staged atomic PNG publication; core scheduling/retry delegated to RQ.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_queue.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_render_recovery.py"
+        ]
+      ],
+      "donor_ids": [
+        "rq-render-jobs"
+      ],
+      "mode": "glue",
+      "path": "server/render_native_script.py",
+      "purpose": "Glue official RQ redis worker and Blender CLI to saved-scene authorization, JSON job ID and staged atomic PNG publication; core scheduling/retry delegated to RQ.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_queue.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_render_recovery.py"
+        ],
+        [
+          "python3",
+          "tests/benchmark_png_integrity.py"
+        ]
+      ],
+      "donor_ids": [
+        "rq-render-jobs",
+        "pillow-png-integrity"
+      ],
+      "mode": "glue",
+      "path": "server/render_queue_api.py",
+      "purpose": "Glue official RQ redis worker and Blender CLI to saved-scene authorization, JSON job ID and staged atomic PNG publication; core scheduling/retry delegated to RQ.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_queue.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ],
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_artifact.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_png_integrity.py"
+        ]
+      ],
+      "donor_ids": [
+        "pillow-png-integrity",
+        "rq-render-jobs"
+      ],
+      "mode": "glue",
+      "path": "server/render_artifact.py",
+      "purpose": "Use upstream Pillow verify and pixel load, not a handcrafted PNG parser, to gate RQ replay, atomic publication and visible status.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_render_artifact.py",
+          "tests/test_render_worker_atomic.py",
+          "-q",
+          "--disable-warnings"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_glb_validation.py"
+        ]
+      ],
+      "donor_ids": [
+        "khronos-glb-validator"
+      ],
+      "mode": "glue",
+      "path": "server/gltf_validation.py",
+      "purpose": "Bounded local validation adapter, independent of Blender scene mutation.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_gltf_validator_contract.py",
+          "-q"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "tests/benchmark_glb_validation.py"
+        ]
+      ],
+      "donor_ids": [
+        "khronos-glb-validator"
+      ],
+      "mode": "glue",
+      "path": "scripts/validate_glb.cjs",
+      "purpose": "Use Khronos validator package as the single source of GLB specification truth.",
+      "tests": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "tests/test_gltf_validator_contract.py",
+          "-q"
+        ]
+      ]
+    }
+  ],
+  "donors": [
+    {
+      "commit": "9f096ab182d8eb16b4fd8d5644e7cf6d8acfb3b5",
+      "fabric_claim": "Donor offers source-level patterns relevant to typed Blender tool invocation and task-oriented guidance, not a measured production win.",
+      "fabric_job_id": "4d9befa7-42a6-4305-ba27-bbbe4bf53bdd",
+      "fabric_project": "blender-mcp",
+      "fabric_status": "reported",
+      "id": "dcc-guided",
+      "license": "MIT",
+      "rationale": "MIT-licensed Blender MCP tested skill taxonomy and capability manifests; consulted for progressive tool discovery and Blender-specific scene invariants.",
+      "repository": "dcc-mcp/dcc-mcp-blender",
+      "url": "https://github.com/dcc-mcp/dcc-mcp-blender/blob/9f096ab182d8eb16b4fd8d5644e7cf6d8acfb3b5/src/dcc_mcp_blender/_semantic_index.py"
+    },
+    {
+      "commit": "de3c773ec2ab83d2b859f928b75a8e6f351ef128",
+      "fabric_claim": "Donor offers source-level patterns relevant to typed Blender tool invocation and task-oriented guidance, not a measured production win.",
+      "fabric_job_id": "4d9befa7-42a6-4305-ba27-bbbe4bf53bdd",
+      "fabric_project": "blender-mcp",
+      "fabric_status": "reported",
+      "id": "asedias-recipes",
+      "license": "MIT",
+      "rationale": "MIT-licensed task recipe and when/not guidance layout; consulted for explaining prerequisites, correct tool order and recovery rather than tool-name guessing.",
+      "repository": "asedias/bl-mcp",
+      "url": "https://github.com/asedias/bl-mcp/blob/de3c773ec2ab83d2b859f928b75a8e6f351ef128/skills/bl-mcp/SKILL.md"
+    },
+    {
+      "commit": "bc2aaadceaf96d3436313ab1c05b2971f5f0718d",
+      "fabric_claim": "Donor offers source-level patterns relevant to typed Blender tool invocation and task-oriented guidance, not a measured production win.",
+      "fabric_job_id": "4d9befa7-42a6-4305-ba27-bbbe4bf53bdd",
+      "fabric_project": "blender-mcp",
+      "fabric_status": "reported",
+      "id": "blenderwright-tools",
+      "license": "MIT",
+      "rationale": "MIT-licensed Blender MCP toolset descriptors and typed routing interfaces; reviewed for request narrowing and canonical handler fidelity.",
+      "repository": "HoldMyBeer-gg/blenderwright",
+      "url": "https://github.com/HoldMyBeer-gg/blenderwright/blob/bc2aaadceaf96d3436313ab1c05b2971f5f0718d/src/blenderwright/toolsets.py"
+    },
+    {
+      "commit": "9b4b0132deb49d17ee9bdf7823cd11fac2f3f2e0",
+      "fabric_claim": "Pinned Quality Lab API v1 exposes isolated technical inspection of saved Blender scenes; Fabric confirms source relevance and code tests, while separate M2 actual SDK client tests prove the narrow integration.",
+      "fabric_job_id": "9f3a85e0-1fe5-4b02-a5da-a84371739e6d",
+      "fabric_project": "blender-mcp",
+      "fabric_status": "reported",
+      "id": "blender-quality-lab",
+      "license": "MIT",
+      "rationale": "Use versioned Quality Lab API v1 check and score to audit a saved Blender scene with isolated autoexec-disabled process, hard technical gates and non-executable human actions. Preserve target Blender canonical mutation boundary.",
+      "repository": "AleBrito124356/blender-quality-lab",
+      "url": "https://github.com/AleBrito124356/blender-quality-lab/blob/9b4b0132deb49d17ee9bdf7823cd11fac2f3f2e0/src/blender_quality/api.py"
+    },
+    {
+      "commit": "8bdb8426f8cbc4e0a2f77176135939055c9e5f39",
+      "fabric_claim": "RQ StartedJobRegistry and Worker source provide bounded crash retry and observable states; M2 isolated tests independently observed workhorse recovery, AOF broker restart and native Blender PNG publication.",
+      "fabric_job_id": "e216b5a5-d6b7-41b3-b595-4d44875a78d8",
+      "fabric_project": "blender-mcp",
+      "fabric_status": "reported",
+      "id": "rq-render-jobs",
+      "license": "BSD-3-Clause",
+      "rationale": "Pin and configure upstream Redis Queue job submission, retry, started registry cleanup and workhorse isolation; route saved-scene native Blender rendering behind the existing five-tool typed MCP. Do not handroll worker retries.",
+      "repository": "rq/rq",
+      "url": "https://github.com/rq/rq/blob/8bdb8426f8cbc4e0a2f77176135939055c9e5f39/rq/registry.py"
+    },
+    {
+      "commit": "293218ad059d994baf1777d882911bed6a49704a",
+      "fabric_claim": "Source-pinned official Pillow 13.0.0 Image.verify and reopen/load APIs, tests and MIT-CMU license were reviewed under actual sufficient Fabric job 56ec6c45-10c0-4683-be54-25f00843a25d; M2 measurements are separate.",
+      "fabric_job_id": "56ec6c45-10c0-4683-be54-25f00843a25d",
+      "fabric_project": "python-pillow/Pillow",
+      "fabric_status": "reported",
+      "id": "pillow-png-integrity",
+      "license": "MIT-CMU",
+      "local_receipt_sha256": "48874ea4326fed40e1e059ebfc957159fd92d328a1fd461cc18fe310ce7b78c5",
+      "rationale": "Use Pillow 13.0.0, official trusted PNG decoder, instead of eight-byte header-only validation; full read before atomic publication and status success. Local evidence in .lego/research/png_integrity_20261107.json.",
+      "repository": "python-pillow/Pillow",
+      "url": "https://github.com/python-pillow/Pillow/blob/293218ad059d994baf1777d882911bed6a49704a/src/PIL/Image.py"
+    },
+    {
+      "commit": "602c54043ba66856b2e68c40fdf2bced975cdb8a",
+      "fabric_claim": "Fabric reported candidates, while the official pinned API and license were read directly and separately tested on M2.",
+      "fabric_job_id": "fdafb366-0f0f-405f-871c-c94f65e84ff5",
+      "fabric_project": "blender-mcp",
+      "fabric_status": "reported",
+      "id": "khronos-glb-validator",
+      "license": "Apache-2.0",
+      "rationale": "Invoke the existing Khronos Node validateBytes API after canonical .glb export; fail closed on nonzero spec errors, stale output, absent assets or validator faults.",
+      "repository": "KhronosGroup/glTF-Validator",
+      "url": "https://github.com/KhronosGroup/glTF-Validator/blob/602c54043ba66856b2e68c40fdf2bced975cdb8a/node/README.md"
+    }
+  ],
+  "research_evidence": {
+    "expert_mcp": {
+      "artifact_path": ".lego/research/expert_mcp.json",
+      "domain": "Blender Python 3D scene operations",
+      "mode": "not_applicable",
+      "reason": "No SMAT Expert MCP for Blender Python/BPy/3D operations is connected; no Apple-platform Swift/Obj-C code is changed.",
+      "sha256": "544fb636190a3b6d0f77b1e537ff9f85d12b1b236855654c7c2f84afe52a2c94"
+    },
+    "fabric": {
+      "artifact_path": ".lego/research/fabric_glb_20261106.json",
+      "job_id": "fdafb366-0f0f-405f-871c-c94f65e84ff5",
+      "mode": "research_job",
+      "project": "blender-mcp",
+      "query": "Single pinned Khronos glTF-Validator source dependency for Blender MCP GLB output; validateBytes, issues, Apache-2.0 and invalid exports",
+      "sha256": "a2ac9b95298be3ccf2865333ee6aa0af4ca7b1ad74ad0502d21da6099a8f9f19"
+    },
+    "github_research": {
+      "artifact_path": ".lego/research/github_glb_20261106.json",
+      "mode": "cli",
+      "pattern_card_refs": [
+        "blender-progressive-tool-guides"
+      ],
+      "query": "M1 GitHubResearchMCP Blender guided capability boundary and GLB output verification with source-pinned Khronos glTF-Validator",
+      "sha256": "f79e2f071872f178e08b0a51f64b70651f81e90e8570e437e279905ba22444e9",
+      "taskmap_ref": "sha256:0bb21482faffb918c3a5d698d1f2a4f98b7308d9504eb88d1dd9df94c8dd13dd"
+    },
+    "smat_research": {
+      "artifact_path": ".lego/research/smat_research.json",
+      "finding": "Prior SMAT Research study validates progressive tool-disclosure design constraints and canonical authorization preservation but not Blender-specific completion.",
+      "mode": "study",
+      "query": "SMAT Research MCP progressive disclosure routing donor evaluation November 4 2026",
+      "sha256": "e08222092723aa303fa36db8b759de0a54e972e96b0b150385cc788b4eea5a3c",
+      "study_refs": [
+        "https://github.com/jabbertones-cloud/smat-research/blob/1ad41ffb46119277c17496c34c51a284a771d8a1/studies/mcp-harness-discovery-20261104/REPORT.md"
+      ]
+    }
+  },
+  "schema_version": 2
+}
