@@ -9,6 +9,8 @@ Install: pip install mcp pydantic
 Run:     python blender_mcp_server.py
 """
 
+import base64
+import binascii
 import json
 import socket
 import traceback
@@ -17,7 +19,7 @@ import os
 from typing import Optional, List, Dict, Any, Literal
 from enum import Enum
 from pydantic import BaseModel, Field, ConfigDict, field_validator
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 try:
     from server.runtime_config import (
         DEFAULT_BLENDER_PORT,
@@ -1268,9 +1270,26 @@ class ViewportCaptureInput(BaseModel):
     name="blender_viewport_capture",
     annotations={"title": "Viewport Capture", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
 )
-async def blender_viewport_capture(params: ViewportCaptureInput) -> str:
+async def blender_viewport_capture(params: ViewportCaptureInput) -> Any:
     """Capture current viewport as PNG image. Use for visual verification of scene state. Supports base64 encoding for VLM analysis."""
-    return format_result(send_command("viewport_capture", params.model_dump(exclude_none=True)))
+    result = send_command("viewport_capture", params.model_dump(exclude_none=True))
+    if params.base64 and isinstance(result, dict) and "error" not in result:
+        payload = result.get("data", result)
+        if isinstance(payload, dict) and "error" not in payload:
+            for key in ("base64", "image", "image_base64"):
+                encoded = payload.get(key)
+                if isinstance(encoded, str) and encoded:
+                    try:
+                        image_data = base64.b64decode(encoded, validate=True)
+                    except binascii.Error:
+                        continue
+                    summary_payload = {
+                        name: value for name, value in payload.items()
+                        if name not in ("base64", "image", "image_base64")
+                    }
+                    summary_result = {**result, "data": summary_payload} if payload is not result else summary_payload
+                    return [Image(data=image_data, format="png"), format_result(summary_result)]
+    return format_result(result)
 
 
 class BatchInput(BaseModel):
