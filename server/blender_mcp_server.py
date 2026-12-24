@@ -16,6 +16,12 @@ import socket
 import traceback
 import sys
 import os
+from pathlib import Path
+
+_ROOT = str(Path(__file__).resolve().parents[1])
+if _ROOT not in sys.path:  # started as a script, only server/ is on sys.path
+    sys.path.insert(0, _ROOT)
+
 from typing import Optional, List, Dict, Any, Literal
 from enum import Enum
 from pydantic import BaseModel, Field, ConfigDict, field_validator

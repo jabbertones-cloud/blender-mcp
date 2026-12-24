@@ -6,38 +6,45 @@ implementations stay behind discovery and canonical execution.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
 import json
 import os
+from pathlib import Path
 import socket
+import sys
 import uuid
 from typing import Any, Dict
 
-from mcp.server.fastmcp import FastMCP
+# claude_mcp_config.json starts this file as a script, which puts server/ and not the repository on
+# sys.path. Every module then has one name (server.x) whichever way the server is started.
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from mcp.server.fastmcp import FastMCP, Image
 from pydantic import BaseModel, Field
 
-try:
-    from server.runtime_config import resolve_blender_host, resolve_blender_port
-    from server.capability_registry import registry, CapabilityNotFound
-    from server.capability_executor import (
-        execute_canonical,
-        execute_workflow,
-        WORKFLOW_SCHEMAS,
-        WORKFLOW_DESCRIPTIONS,
-    )
-    from server.workflow_rank import workflow_match as _workflow_match
-    from server.workflow_guides import list_workflow_guides, get_workflow_guide, guide_for_capability
-    from server.recorded_lessons import find_approved, get_approved
-except ModuleNotFoundError:
-    from runtime_config import resolve_blender_host, resolve_blender_port
-    from capability_registry import registry, CapabilityNotFound
-    from capability_executor import execute_canonical, execute_workflow, WORKFLOW_SCHEMAS, WORKFLOW_DESCRIPTIONS
-    from workflow_rank import workflow_match as _workflow_match
-    from workflow_guides import list_workflow_guides, get_workflow_guide, guide_for_capability
-    from recorded_lessons import find_approved, get_approved
+from server.runtime_config import resolve_blender_host, resolve_blender_port
+from server.capability_registry import registry, CapabilityNotFound
+from server.capability_executor import (
+    execute_canonical,
+    execute_workflow,
+    WORKFLOW_SCHEMAS,
+    WORKFLOW_DESCRIPTIONS,
+)
+from server.workflow_rank import workflow_match as _workflow_match
+from server.workflow_guides import list_workflow_guides, get_workflow_guide, guide_for_capability
+from server.recorded_lessons import find_approved, get_approved
 
 HOST = resolve_blender_host()
 PORT = resolve_blender_port()
 TIMEOUT = float(os.getenv("OPENCLAW_TIMEOUT", "180"))
+RENDER_TIMEOUT = float(os.getenv("OPENCLAW_RENDER_TIMEOUT", "3600"))
+IMAGE_MAX_SIDE = int(os.getenv("OPENCLAW_IMAGE_MAX_SIDE", "768"))
+MAX_IMAGES = 6
+_ADDON_FILE = _ROOT / "blender_addon" / "openclaw_blender_bridge.py"
 MAX_RESPONSE_BYTES = int(os.getenv("OPENCLAW_MAX_RESPONSE_BYTES", str(32 * 1024 * 1024)))
 
 mcp = FastMCP(
@@ -55,12 +62,55 @@ mcp = FastMCP(
 _goal_state: Dict[str, Any] = {"goal": None, "last_search": [], "executions": 0}
 
 
+def _ping(timeout: float = 3.0) -> dict | None:
+    """Ask the bridge how it is. Answered off Blender's main thread, so it works during a render."""
+    try:
+        with socket.create_connection((HOST, PORT), timeout=timeout) as sock:
+            sock.sendall(b'{"id": "ping", "command": "ping", "params": {}}')
+            raw = b""
+            while chunk := sock.recv(65536):
+                raw += chunk
+        return json.loads(raw.decode("utf-8")).get("result") or json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _timeout_error(command: str, waited: float) -> dict:
+    """A timed-out command may still finish. Say so, so the caller looks before it repeats the work."""
+    state = _ping()
+    busy = (state or {}).get("busy")
+    if state is None:
+        detail = "Blender no longer answers at all. Check that it is open, then restart the bridge."
+    elif busy:
+        detail = (f"Blender is still running '{busy.get('command')}' ({busy.get('seconds')}s so far). Do not send it again: "
+                  f"call router_get_status until 'busy' is empty, then check the result.")
+    else:
+        detail = "Blender is idle now, so the command probably finished late. Check the scene or output file before repeating it."
+    return {"error": f"No answer to '{command}' after {waited:g}s. {detail}",
+            "code": "TIMEOUT", "outcome_uncertain": True, "busy": busy}
+
+
+def _addon_status() -> dict:
+    """Compare the add-on running inside Blender with the one in this repository."""
+    state = _ping()
+    if state is None:
+        return {"connected": False, "next": f"Open Blender with the OpenClaw Blender Bridge add-on on port {PORT}."}
+    expected = hashlib.sha1(_ADDON_FILE.read_bytes()).hexdigest() if _ADDON_FILE.is_file() else None
+    out = {"connected": True, "blender_version": state.get("blender_version"), "file": state.get("file"),
+           "busy": state.get("busy"), "addon_current": bool(expected) and state.get("addon_sha") == expected}
+    if not out["addon_current"]:
+        out["warning"] = ("The add-on inside Blender is not the version in this repository, so fixes made here are not "
+                          "running. Run ./setup.sh, then restart Blender.")
+    return out
+
+
 def send_command(command: str, params: dict | None = None) -> dict:
+    timeout = max(TIMEOUT, RENDER_TIMEOUT) if command == "render" and "OPENCLAW_TIMEOUT" not in os.environ else TIMEOUT
     request_id = uuid.uuid4().hex
     payload = {"id": request_id, "command": command, "params": params or {}}
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        sock.settimeout(TIMEOUT)
+        sock.settimeout(timeout)
         sock.connect((HOST, PORT))
         sock.sendall(json.dumps(payload).encode("utf-8"))
         raw = bytearray()
@@ -85,16 +135,59 @@ def send_command(command: str, params: dict | None = None) -> dict:
                     "error": f"Blender response id mismatch: expected {request_id}, got {response_id}",
                     "code": "RESPONSE_ID_MISMATCH",
                 }
-            return data.get("result", data) if not data.get("error") else {"error": data["error"]}
-        return {"error": "Empty response from Blender", "code": "EMPTY_RESPONSE"}
+            if data.get("error"):
+                return {key: data[key] for key in ("error", "error_type", "where") if data.get(key)}
+            return data.get("result", data)
+        return {"error": f"Blender closed the connection during '{command}' without answering, so it probably crashed or was "
+                         f"closed. Reopen it and check the scene before repeating the step.",
+                "code": "EMPTY_RESPONSE", "outcome_uncertain": True}
     except ConnectionRefusedError:
-        return {"error": f"Cannot connect to Blender bridge at {HOST}:{PORT}", "code": "CONNECTION_REFUSED"}
+        return {"error": f"Nothing is listening at {HOST}:{PORT}. Open Blender and enable the OpenClaw Blender Bridge "
+                         f"add-on (or run ./setup.sh to install it), then try again.", "code": "CONNECTION_REFUSED"}
     except socket.timeout:
-        return {"error": f"Blender command timed out after {TIMEOUT}s", "code": "TIMEOUT"}
+        return _timeout_error(command, timeout)
     except OSError as exc:
         return {"error": f"Blender socket error: {exc}", "code": "SOCKET_ERROR"}
     finally:
         sock.close()
+
+
+def _with_images(result: Any) -> Any:
+    """Return pictures as pictures. Base64 inside JSON reaches the model as text: one 800x600 look was over
+    500,000 characters, unreadable and enough to overflow the reply limit."""
+    images: list = []
+
+    def strip(node: Any) -> Any:
+        if isinstance(node, list):
+            return [strip(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        out = {}
+        for key, value in node.items():
+            if key in ("base64", "image_base64") and isinstance(value, str) and value:
+                out["image"] = _attach(value, images)
+            else:
+                out[key] = strip(value)
+        return out
+
+    summary = strip(result)
+    return [json.dumps(summary, default=str), *images] if images else summary
+
+
+def _attach(encoded: str, images: list) -> str:
+    from PIL import Image as Picture
+    if len(images) >= MAX_IMAGES:
+        return "not attached: too many images in one reply"
+    try:
+        picture = Picture.open(io.BytesIO(base64.b64decode(encoded)))
+        picture = picture.convert("RGB")
+        picture.thumbnail((IMAGE_MAX_SIDE, IMAGE_MAX_SIDE))
+        buffer = io.BytesIO()
+        picture.save(buffer, "JPEG", quality=88)
+    except (ValueError, OSError) as exc:
+        return f"not attached: unreadable image ({exc})"
+    images.append(Image(data=buffer.getvalue(), format="jpeg"))
+    return f"attached image {len(images)}"
 
 
 class GoalInput(BaseModel):
@@ -134,8 +227,8 @@ async def router_set_goal(input: GoalInput) -> dict:
 
 @mcp.tool(name="router_get_status")
 async def router_get_status() -> dict:
-    """Return current goal, recent capability search, and execution count."""
-    return dict(_goal_state)
+    """Return the goal, recent search and execution count, plus whether Blender is connected, busy and running the current add-on."""
+    return {**_goal_state, "blender": _addon_status()}
 
 
 @mcp.tool(name="search_capabilities")
@@ -203,7 +296,7 @@ def workflow_guide_index() -> str:
 
 
 @mcp.tool(name="execute_capability")
-async def execute_capability(input: ExecuteInput) -> dict:
+async def execute_capability(input: ExecuteInput) -> Any:
     """Execute one exact canonical key. Unknown or alias names never reach the Blender socket."""
     if input.key.startswith("lesson."):
         return {"error": "Recorded lessons are instructional evidence, never executable keys.",
@@ -215,7 +308,7 @@ async def execute_capability(input: ExecuteInput) -> dict:
         except (KeyError, ValueError) as exc:
             return {"error": str(exc), "code": "INVALID_WORKFLOW_ARGUMENTS"}
         _goal_state["executions"] += 1
-        return result
+        return _with_images(result)
 
     try:
         cap = registry.resolve_tool(input.key)
@@ -234,7 +327,7 @@ async def execute_capability(input: ExecuteInput) -> dict:
     except ValueError as exc:
         return {"error": str(exc), "code": "INVALID_CAPABILITY_ARGUMENTS"}
     _goal_state["executions"] += 1
-    return result
+    return _with_images(result)
 
 
 if __name__ == "__main__":

@@ -64,6 +64,62 @@ response_map = {}  # request_id -> response
 server_thread = None
 server_socket = None
 running = False
+_busy = None  # {"command", "started"} while a handler runs on the main thread
+EXEC_TIMEOUT = float(os.environ.get("OPENCLAW_EXEC_TIMEOUT", "3600"))
+
+
+def _addon_sha():
+    """Hash of the installed bridge file, so the server can tell a stale install from the repo copy."""
+    import hashlib
+    try:
+        with open(__file__, "rb") as handle:
+            return hashlib.sha1(handle.read()).hexdigest()
+    except OSError:
+        return None
+
+
+ADDON_SHA = _addon_sha()
+
+
+def _closest(name, options, limit=3):
+    import difflib
+    return difflib.get_close_matches(str(name), [str(o) for o in options], n=limit, cutoff=0.4)
+
+
+def _use_euler(obj):
+    """rotation_euler is ignored by Blender while an object is in quaternion/axis-angle mode."""
+    if obj.rotation_mode in {"QUATERNION", "AXIS_ANGLE"}:
+        current = obj.matrix_basis.to_euler()
+        obj.rotation_mode = "XYZ"
+        obj.rotation_euler = current
+
+
+_FORMAT_ALIASES = {"EXR": "OPEN_EXR", "JPG": "JPEG", "TIF": "TIFF", "TGA": "TARGA"}
+_VIDEO_FORMATS = {"MP4": "MPEG4", "FFMPEG": "MPEG4", "VIDEO": "MPEG4", "MOV": "QUICKTIME", "MKV": "MKV", "WEBM": "WEBM"}
+
+
+def _set_output_format(scene, requested):
+    """Set still or video output on 4.x and 5.x (5.x hides video behind media_type)."""
+    settings = scene.render.image_settings
+    name = str(requested).upper()
+    if name in _VIDEO_FORMATS:
+        if hasattr(settings, "media_type"):
+            settings.media_type = "VIDEO"
+        settings.file_format = "FFMPEG"
+        scene.render.ffmpeg.format = _VIDEO_FORMATS[name]
+        scene.render.ffmpeg.codec = "WEBM" if name == "WEBM" else "H264"
+        scene.render.ffmpeg.constant_rate_factor = "HIGH"
+        return
+    if hasattr(settings, "media_type") and settings.media_type != "IMAGE":
+        settings.media_type = "IMAGE"
+    name = _FORMAT_ALIASES.get(name, name)
+    try:
+        settings.file_format = name
+    except TypeError as exc:
+        raise ValueError(
+            f"Unknown file_format '{requested}'. Use PNG, JPEG, OPEN_EXR, TIFF, WEBP or BMP for stills, "
+            f"or MP4, MOV, MKV or WEBM for video. Nothing was changed."
+        ) from exc
 
 
 # ─── Version-aware helpers ────────────────────────────────────────────────────
@@ -233,6 +289,7 @@ def handle_modify_object(params):
     if "location" in params:
         obj.location = Vector(params["location"])
     if "rotation" in params:
+        _use_euler(obj)
         obj.rotation_euler = Euler([math.radians(r) for r in params["rotation"]])
     if "scale" in params:
         obj.scale = Vector(params["scale"])
@@ -353,10 +410,21 @@ def handle_apply_modifier(params):
         return {"error": f"Failed to add modifier type '{mod_type}'"}
 
     # Set modifier properties
-    mod_params = params.get("properties", {})
+    mod_params = params.get("properties") or {}
+    writable = [p.identifier for p in mod.bl_rna.properties if not p.is_readonly]
+    unknown = [key for key in mod_params if key not in writable]
+    if unknown:
+        obj.modifiers.remove(mod)
+        return {"error": f"{mod_type} has no propert{'y' if len(unknown) == 1 else 'ies'} {unknown}. No modifier was added. "
+                         f"Did you mean {_closest(unknown[0], writable)}? All properties: {sorted(writable)}"}
     for key, value in mod_params.items():
-        if hasattr(mod, key):
-            setattr(mod, key, value)
+        if mod.bl_rna.properties[key].type == "POINTER" and isinstance(value, str):
+            target = bpy.data.objects.get(value)
+            if target is None:
+                obj.modifiers.remove(mod)
+                return {"error": f"Object '{value}' for modifier property '{key}' not found. No modifier was added."}
+            value = target
+        setattr(mod, key, value)
 
     return {
         "object": name,
@@ -373,40 +441,49 @@ def handle_set_material(params):
     if not obj:
         return {"error": f"Object '{obj_name}' not found"}
 
-    mat_name = params.get("material_name", f"{obj_name}_material")
-    color = params.get("color", [0.8, 0.8, 0.8, 1.0])
-    metallic = params.get("metallic", 0.0)
-    roughness = params.get("roughness", 0.5)
+    if not hasattr(obj.data, "materials"):
+        return {"error": f"'{obj_name}' is a {obj.type} and cannot hold a material. Pick a mesh, curve or text object."}
+    requested_name = params.get("material_name")
     emission_color = params.get("emission_color")
-    emission_strength = params.get("emission_strength", 0.0)
+    emission_strength = params.get("emission_strength", 1.0 if emission_color else None)
 
-    # Get or create material
-    mat = bpy.data.materials.get(mat_name)
-    if not mat and params.get("object_name"):
-        obj = bpy.data.objects.get(params["object_name"])
-        if obj and obj.active_material:
-            mat = obj.active_material
-        elif obj:
-            mat = bpy.data.materials.new(name=mat_name)
-            obj.data.materials.append(mat)
-    if not mat:
-        mat = bpy.data.materials.new(name=mat_name)
+    # Named material: get or create it. No name: edit this object's own material, but never one
+    # that other objects share, because that would silently recolour them too.
+    if requested_name:
+        mat = bpy.data.materials.get(requested_name) or bpy.data.materials.new(name=requested_name)
+    else:
+        mat = obj.active_material
+        if mat is None:
+            mat = bpy.data.materials.new(name=f"{obj_name}_material")
+        elif mat.users > 1:
+            mat = mat.copy()
+            mat.name = f"{obj_name}_material"
 
     mat.use_nodes = True
     nodes = mat.node_tree.nodes
     bsdf = nodes.get("Principled BSDF")
 
-    if bsdf:
-        if len(color) == 3:
-            color = color + [1.0]
-        bsdf.inputs["Base Color"].default_value = color
-        bsdf.inputs["Metallic"].default_value = metallic
-        bsdf.inputs["Roughness"].default_value = roughness
-        if emission_color:
-            if len(emission_color) == 3:
-                emission_color = emission_color + [1.0]
-            bsdf.inputs["Emission Color"].default_value = emission_color
-            bsdf.inputs["Emission Strength"].default_value = emission_strength
+    if not bsdf:
+        return {"error": f"Material '{mat.name}' has no Principled BSDF node, so color/metallic/roughness cannot be set. "
+                         f"Edit it with material.shader_nodes, or pass a new material_name."}
+
+    def _set_input(socket_name, value):
+        socket_ = bsdf.inputs[socket_name]
+        for link in list(socket_.links):  # a linked texture would override the value
+            mat.node_tree.links.remove(link)
+        socket_.default_value = value
+
+    # Only what was asked for changes; everything else on the material stays.
+    if "color" in params:
+        _set_input("Base Color", (list(params["color"]) + [1.0])[:4])
+    if "metallic" in params:
+        _set_input("Metallic", params["metallic"])
+    if "roughness" in params:
+        _set_input("Roughness", params["roughness"])
+    if emission_color:
+        _set_input("Emission Color", (list(emission_color) + [1.0])[:4])
+    if emission_strength is not None:
+        _set_input("Emission Strength", emission_strength)
 
     # Apply to object
     if obj.data.materials:
@@ -421,9 +498,9 @@ def handle_set_material(params):
     return {
         "object": obj_name,
         "material": mat.name,
-        "color": list(color),
-        "metallic": metallic,
-        "roughness": roughness,
+        "color": list(bsdf.inputs["Base Color"].default_value),
+        "metallic": bsdf.inputs["Metallic"].default_value,
+        "roughness": bsdf.inputs["Roughness"].default_value,
     }
 
 
@@ -452,10 +529,17 @@ def handle_set_render_settings(params):
     if "output_path" in params:
         render.filepath = params["output_path"]
     if "file_format" in params:
-        render.image_settings.file_format = params["file_format"].upper()
+        _set_output_format(scene, params["file_format"])
+    samples = None
     if "samples" in params:
         if render.engine == "CYCLES":
             scene.cycles.samples = params["samples"]
+            samples = scene.cycles.samples
+        elif hasattr(scene.eevee, "taa_render_samples") and "EEVEE" in render.engine:
+            scene.eevee.taa_render_samples = params["samples"]
+            samples = scene.eevee.taa_render_samples
+        else:
+            return {"error": f"Engine {render.engine} has no sample count. Set engine to cycles or eevee first."}
 
     if "fps" in params:
         render.fps = params["fps"]
@@ -470,12 +554,36 @@ def handle_set_render_settings(params):
         "output_path": render.filepath,
         "file_format": render.image_settings.file_format,
         "film_transparent": render.film_transparent,
+        "samples": samples,
     }
+
+
+def _rendered_files(scene, output_path, animation, started):
+    """Return the files this render really wrote; the caller treats an empty list as failure."""
+    if animation:
+        if scene.render.is_movie_format:
+            expected = [scene.render.frame_path(frame=scene.frame_start)]
+        else:
+            expected = [scene.render.frame_path(frame=f)
+                        for f in range(scene.frame_start, scene.frame_end + 1, max(1, scene.frame_step))]
+    else:
+        path = bpy.path.abspath(output_path)
+        expected = [path, path + scene.render.file_extension]
+    found = [os.path.abspath(p) for p in expected
+             if os.path.isfile(p) and os.path.getsize(p) > 0 and os.path.getmtime(p) >= started - 2]
+    if animation and len(found) < len(expected):
+        return found, len(expected)
+    return found[:1] if not animation else found, 1 if not animation else len(expected)
 
 
 def handle_render(params):
     """Render the scene to an image or animation."""
     output_path = params.get("output_path", "//render_output")
+    if output_path.startswith("//") and not bpy.data.filepath:
+        return {"error": f"output_path '{output_path}' is relative to the .blend file, but this scene has never been saved. "
+                         f"Pass an absolute output_path such as /tmp/render.png, or save the scene with io.save first."}
+    if not output_path.startswith("//"):
+        output_path = os.path.abspath(os.path.expanduser(output_path)) + (os.sep if output_path.endswith(("/", os.sep)) else "")
     render_type = params.get("type", "image")  # image or animation
 
     scene = bpy.context.scene
@@ -491,14 +599,28 @@ def handle_render(params):
             if original_samples is not None:
                 scene.cycles.samples = min(original_samples, 24)
         scene.render.filepath = output_path
+        started = time.time()
+        if scene.camera is None:
+            return {"error": "Nothing rendered: the scene has no active camera. Create one with scene.create_object "
+                             "(type 'camera'), then scene.camera (action 'set_active')."}
+        if render_type != "animation" and scene.render.is_movie_format:
+            return {"error": f"Nothing rendered: file_format is set to video ({scene.render.image_settings.file_format}). "
+                             f"Render type 'animation', or set file_format to PNG for a still."}
         if render_type == "animation":
             bpy.ops.render.render(animation=True)
         else:
             bpy.ops.render.render(write_still=True)
+        files, expected = _rendered_files(scene, output_path, render_type == "animation", started)
+        if len(files) < expected:
+            return {"error": f"Render finished but wrote {len(files)} of {expected} expected file(s) at {output_path}. "
+                             f"Check that the folder exists and is writable, then render again.", "files": files[:5]}
         scale = scene.render.resolution_percentage / 100.0
         return {
             "rendered": render_type,
-            "output_path": bpy.path.abspath(output_path),
+            "output_path": files[0] if render_type != "animation" else bpy.path.abspath(output_path),
+            "file_count": len(files),
+            "first_file": files[0],
+            "last_file": files[-1],
             "resolution": f"{round(scene.render.resolution_x * scale)}x{round(scene.render.resolution_y * scale)}",
             "engine": scene.render.engine,
             "preview": preview,
@@ -524,22 +646,40 @@ def handle_set_keyframe(params):
 
     data_path = params.get("property", "location")
     value = params.get("value")
+    try:
+        current = obj.path_resolve(data_path)
+    except ValueError:
+        options = [p.identifier for p in obj.bl_rna.properties if p.is_animatable]
+        return {"error": f"'{obj_name}' has no property '{data_path}'. No keyframe was set. "
+                         f"Did you mean {_closest(data_path, options)}?"}
 
+    if data_path == "rotation_euler":
+        _use_euler(obj)
     if value is not None:
-        if data_path == "location":
-            obj.location = Vector(value)
-        elif data_path == "rotation_euler":
-            obj.rotation_euler = Euler([math.radians(v) for v in value])
-        elif data_path == "scale":
-            obj.scale = Vector(value)
+        is_vector = hasattr(current, "__len__") and not isinstance(current, str)
+        if is_vector and (not isinstance(value, (list, tuple)) or len(value) != len(current)):
+            return {"error": f"'{data_path}' needs {len(current)} numbers, got {value!r}. No keyframe was set."}
+        if not is_vector and isinstance(value, (list, tuple)):
+            if len(value) != 1:
+                return {"error": f"'{data_path}' takes one value, got {value!r}. No keyframe was set."}
+            value = value[0]
+        if data_path == "rotation_euler":
+            value = [math.radians(v) for v in value]
+        if isinstance(current, bool):
+            value = bool(value)
+        owner_path, _, attribute = data_path.rpartition(".")
+        owner = obj.path_resolve(owner_path) if owner_path else obj
+        setattr(owner, attribute, value)
 
-    obj.keyframe_insert(data_path=data_path, frame=frame)
+    if not obj.keyframe_insert(data_path=data_path, frame=frame):
+        return {"error": f"Blender refused a keyframe on '{data_path}' of '{obj_name}' (locked, driven or not animatable)."}
 
+    stored = obj.path_resolve(data_path)
     return {
         "object": obj_name,
         "property": data_path,
         "frame": frame,
-        "value": list(getattr(obj, data_path)),
+        "value": list(stored) if hasattr(stored, "__len__") and not isinstance(stored, str) else stored,
     }
 
 
@@ -568,8 +708,8 @@ def handle_import_file(params):
         ".obj": lambda: bpy.ops.wm.obj_import(filepath=filepath) if bpy.app.version >= (3, 6, 0) else bpy.ops.import_scene.obj(filepath=filepath),
         ".glb": lambda: bpy.ops.import_scene.gltf(filepath=filepath),
         ".gltf": lambda: bpy.ops.import_scene.gltf(filepath=filepath),
-        ".stl": lambda: bpy.ops.import_mesh.stl(filepath=filepath),
-        ".ply": lambda: bpy.ops.import_mesh.ply(filepath=filepath),
+        ".stl": lambda: bpy.ops.wm.stl_import(filepath=filepath) if bpy.app.version >= (4, 1, 0) else bpy.ops.import_mesh.stl(filepath=filepath),
+        ".ply": lambda: bpy.ops.wm.ply_import(filepath=filepath) if bpy.app.version >= (4, 0, 0) else bpy.ops.import_mesh.ply(filepath=filepath),
         ".svg": lambda: bpy.ops.import_curve.svg(filepath=filepath),
         ".abc": lambda: bpy.ops.wm.alembic_import(filepath=filepath),
         ".usd": lambda: bpy.ops.wm.usd_import(filepath=filepath),
@@ -841,9 +981,17 @@ def handle_set_world(params):
     nodes = world.node_tree.nodes
     bg = nodes.get("Background")
 
+    if not bg:
+        return {"error": f"World '{world.name}' has no Background node, so nothing was changed. "
+                         f"Create a new world, or edit its nodes directly."}
+    if params.get("hdri_path") and not os.path.exists(params["hdri_path"]):
+        return {"error": f"HDRI file not found: {params['hdri_path']}. The world was not changed."}
+
     if bg:
         if "color" in params:
             c = params["color"]
+            for link in list(bg.inputs["Color"].links):  # a sky or HDRI link would override the colour
+                world.node_tree.links.remove(link)
             bg.inputs["Color"].default_value = (c[0], c[1], c[2], 1.0)
         if "strength" in params:
             bg.inputs["Strength"].default_value = params["strength"]
@@ -1447,6 +1595,13 @@ def handle_save_file(params):
     if action == "save":
         if filepath:
             bpy.ops.wm.save_as_mainfile(filepath=filepath)
+        elif os.path.basename(bpy.data.filepath).startswith("openclaw-history-"):
+            original = _OPENCLAW_HISTORY_ORIGINAL.get("path")
+            if not original:
+                return {"error": "This scene was never saved. Pass a filepath to io.save."}
+            bpy.ops.wm.save_as_mainfile(filepath=original)
+        elif not bpy.data.filepath:
+            return {"error": "This scene was never saved. Pass a filepath to io.save."}
         else:
             bpy.ops.wm.save_mainfile()
         return {"saved": bpy.data.filepath or filepath}
@@ -2614,6 +2769,7 @@ def handle_image_operations(params):
 
 def handle_ping(params):
     """Health check — includes instance identity for multi-Blender routing."""
+    busy = _busy
     return {
         "status": "ok",
         "instance_id": INSTANCE_ID,
@@ -2622,6 +2778,10 @@ def handle_ping(params):
         "file": bpy.data.filepath or "(unsaved)",
         "objects": len(bpy.data.objects),
         "scene": bpy.context.scene.name,
+        "addon_sha": ADDON_SHA,
+        "background": bpy.app.background,
+        "busy": ({"command": busy["command"], "seconds": round(time.time() - busy["started"], 1)}
+                 if busy else None),
     }
 
 
@@ -2912,7 +3072,89 @@ def handle_procedural_material(params):
     return {"material": mat.name, "preset": preset}
 
 
+_VIEW_DIRECTIONS = {
+    "front": (0, -1, 0), "back": (0, 1, 0), "left": (-1, 0, 0), "right": (1, 0, 0),
+    "top": (0, 0, 1), "iso": (1, -1, 0.8),
+}
+
+
+def _add_view_camera(scene, view):
+    """Temporary orthographic camera that frames the scene's visible geometry from a named side."""
+    corners, flat = [], []
+    for obj in scene.objects:
+        if obj.type not in {"MESH", "CURVE", "SURFACE", "FONT", "META"} or not obj.visible_get():
+            continue
+        if getattr(obj, "is_shadow_catcher", False):
+            continue
+        box = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+        (flat if min(obj.dimensions) < 1e-4 else corners).extend(box)
+    corners = corners or flat  # floors and backdrops only count when nothing else is there
+    if not corners:
+        raise ValueError("Nothing to look at: the scene has no visible geometry. Create or unhide an object first.")
+    center = sum(corners, Vector()) / len(corners)
+    radius = max(max((c - center).length for c in corners), 0.01)
+    direction = Vector(_VIEW_DIRECTIONS[view]).normalized()
+    data = bpy.data.cameras.new("OpenClaw_View")
+    data.type = "ORTHO"
+    data.ortho_scale = radius * 2.3
+    data.clip_end = radius * 20 + 100
+    cam = bpy.data.objects.new("OpenClaw_View", data)
+    scene.collection.objects.link(cam)
+    cam.location = center + direction * (radius * 4 + 1)
+    cam.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
+    return cam
+
+
 def handle_viewport_capture(params):
+    """Take the picture, from a named view when 'view' is given, and always clean up after it."""
+    scene = bpy.context.scene
+    view = params.get("view")
+    if view is not None and view not in _VIEW_DIRECTIONS:
+        return {"error": f"Unknown view '{view}'. Use one of {sorted(_VIEW_DIRECTIONS)}."}
+    old_camera, temp, regions = scene.camera, None, []
+    if view is None and bpy.app.background and scene.camera is None:
+        view = "iso"
+    try:
+        if view is not None:
+            temp = _add_view_camera(scene, view)
+            scene.camera = temp
+            bpy.context.view_layer.update()
+            if not bpy.app.background:
+                for area in bpy.context.window_manager.windows[0].screen.areas:
+                    if area.type == "VIEW_3D":
+                        region = area.spaces.active.region_3d
+                        regions.append((region, region.view_perspective))
+                        region.view_perspective = "CAMERA"
+        result = _viewport_capture(params)
+        if isinstance(result, dict) and view is not None:
+            result["view"] = view
+        return result
+    finally:
+        for region, perspective in regions:
+            region.view_perspective = perspective
+        if temp is not None:
+            data = temp.data
+            bpy.data.objects.remove(temp, do_unlink=True)
+            bpy.data.cameras.remove(data)
+        scene.camera = old_camera
+
+
+def _background_render(scene):
+    """No window means no OpenGL viewport, so look with a quick CPU render and restore every setting."""
+    render, cycles = scene.render, scene.cycles
+    saved = (render.engine, cycles.samples, cycles.use_denoising, render.film_transparent, render.use_compositing)
+    try:
+        render.engine = "CYCLES"
+        cycles.samples = 12
+        cycles.use_denoising = True
+        render.use_compositing = False  # effects need a GPU, which a machine without a window may not have
+        bpy.ops.render.render(write_still=True)
+    finally:
+        render.engine = saved[0]
+        cycles.samples, cycles.use_denoising, render.film_transparent, render.use_compositing = saved[1:]
+
+
+def _viewport_capture(params):
     """Capture viewport as image — shows materials, textures, and colors by default.
     
     Params:
@@ -2953,10 +3195,16 @@ def handle_viewport_capture(params):
     old_pct = scene.render.resolution_percentage
     old_filepath = scene.render.filepath
     old_format = scene.render.image_settings.file_format
+    old_media = getattr(scene.render.image_settings, "media_type", None)
+    if bpy.app.background:
+        scale = min(1.0, 640 / max(width, height, 1))
+        width, height = max(1, round(width * scale)), max(1, round(height * scale))
 
     # Save and set viewport shading for OpenGL render
     old_shadings = []
-    for area in bpy.context.screen.areas:
+    screen = bpy.context.screen or (bpy.context.window_manager.windows[0].screen
+                                    if bpy.context.window_manager.windows else None)
+    for area in (screen.areas if screen and not bpy.app.background else []):
         if area.type == "VIEW_3D":
             for space in area.spaces:
                 if space.type == "VIEW_3D":
@@ -2982,11 +3230,14 @@ def handle_viewport_capture(params):
         scene.render.resolution_y = height
         scene.render.resolution_percentage = 100
         scene.render.filepath = filepath
-        scene.render.image_settings.file_format = "PNG"
+        _set_output_format(scene, "PNG")
 
         if mode == "full_render":
             # Full engine render (Cycles/EEVEE) — slower but production quality
             bpy.ops.render.render(write_still=True)
+        elif bpy.app.background:
+            mode = "background_render"
+            _background_render(scene)
         else:
             # OpenGL viewport render — fast, uses viewport shading
             bpy.ops.render.opengl(write_still=True)
@@ -3028,6 +3279,8 @@ def handle_viewport_capture(params):
         scene.render.resolution_y = old_res_y
         scene.render.resolution_percentage = old_pct
         scene.render.filepath = old_filepath
+        if old_media is not None:
+            scene.render.image_settings.media_type = old_media
         scene.render.image_settings.file_format = old_format
 
 
@@ -3341,17 +3594,10 @@ def handle_advanced_animation(params):
         pivot.rotation_euler = (0, 0, math.radians(360))
         pivot.keyframe_insert(data_path="rotation_euler", frame=frames)
 
-        # Set to linear interpolation
-        try:
-            if pivot.animation_data and pivot.animation_data.action:
-                action = pivot.animation_data.action
-                fcurves = getattr(action, "fcurves", None)
-                if fcurves:
-                    for fc in fcurves:
-                        for kp in fc.keyframe_points:
-                            kp.interpolation = "LINEAR"
-        except Exception:
-            pass  # Non-critical: animation still works, just with default interpolation
+        # Constant speed. Reads both legacy (4.x) and layered (5.x) actions.
+        for fc in _get_action_fcurves(pivot.animation_data.action):
+            for kp in fc.keyframe_points:
+                kp.interpolation = "LINEAR"
 
         return {"camera": "TurntableCam", "pivot": "TurntablePivot", "frames": frames}
 
@@ -3384,6 +3630,8 @@ def handle_advanced_animation(params):
         constraint = obj.constraints.new(type="FOLLOW_PATH")
         constraint.target = path_obj
         constraint.use_curve_follow = True
+        constraint.use_fixed_location = True  # offset_factor is ignored without this
+        obj.location = (0, 0, 0)  # the constraint adds the object's own location to the path
 
         # Animate the offset
         curve_data.path_duration = frames
@@ -3441,8 +3689,17 @@ def handle_advanced_animation(params):
             return {"error": f"Object '{obj_name}' not found"}
 
         keyframes = params.get("keyframes", [])
+        allowed = {"frame", "location", "rotation", "scale"}
+        for row, kf in enumerate(keyframes):
+            extra = sorted(set(kf) - allowed)
+            if extra or "frame" not in kf or len(kf) < 2:
+                return {"error": f"keyframes[{row}] must have 'frame' and at least one of location, rotation, scale"
+                                 + (f"; unknown {extra}" if extra else "") + ". No keyframes were set."}
+        if not keyframes:
+            return {"error": "keyframes is empty. Pass a list like [{'frame': 1, 'location': [0, 0, 0]}, ...]."}
+        _use_euler(obj)
         for kf in keyframes:
-            frame = kf.get("frame", 1)
+            frame = kf["frame"]
             if "location" in kf:
                 obj.location = kf["location"]
                 obj.keyframe_insert(data_path="location", frame=frame)
@@ -8089,13 +8346,18 @@ def handle_rna_describe(params):
 def handle_history(params):
     """Explicit undo primitives with a headless-safe in-memory blend snapshot."""
     action = str(params.get("action", "push")).lower()
-    global _OPENCLAW_HISTORY_SNAPSHOT
+    global _OPENCLAW_HISTORY_SNAPSHOT, _OPENCLAW_HISTORY_NAMES
+    windows = [] if bpy.app.background else list(bpy.context.window_manager.windows)
     try:
         if action == "push":
             message = str(params.get("message", "OpenClaw MCP step"))[:120]
-            snapshot = bpy.data.libraries.write
             import tempfile
-            path = tempfile.mktemp(prefix="openclaw-history-", suffix=".blend")
+            if windows:
+                with bpy.context.temp_override(window=windows[0]):
+                    bpy.ops.ed.undo_push(message=message)
+            _OPENCLAW_HISTORY_NAMES = sorted(o.name for o in bpy.data.objects)
+            handle, path = tempfile.mkstemp(prefix="openclaw-history-", suffix=".blend")
+            os.close(handle)
             bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
             _OPENCLAW_HISTORY_SNAPSHOT = path
             return {"status": "ok", "action": "push", "message": message, "strategy": "blend_snapshot"}
@@ -8103,8 +8365,22 @@ def handle_history(params):
             path = globals().get("_OPENCLAW_HISTORY_SNAPSHOT")
             if not path:
                 return {"error": "history undo failed: no snapshot exists", "action": action}
+            original = bpy.data.filepath
+            if os.path.basename(original).startswith("openclaw-history-"):
+                original = _OPENCLAW_HISTORY_ORIGINAL.get("path", "")
+            if windows:
+                # Blender's own undo keeps the user's file open; loading a snapshot would not.
+                with bpy.context.temp_override(window=windows[0]):
+                    bpy.ops.ed.undo_push(message="OpenClaw rollback")
+                    bpy.ops.ed.undo()
+                if sorted(o.name for o in bpy.data.objects) == _OPENCLAW_HISTORY_NAMES:
+                    return {"status": "ok", "action": "undo", "strategy": "native_undo", "file": bpy.data.filepath}
             bpy.ops.wm.open_mainfile(filepath=path)
-            return {"status": "ok", "action": "undo", "strategy": "blend_snapshot"}
+            _OPENCLAW_HISTORY_ORIGINAL["path"] = original
+            return {"status": "ok", "action": "undo", "strategy": "blend_snapshot", "file": bpy.data.filepath,
+                    "original_file": original,
+                    "warning": (f"The scene was restored from a temporary copy. The next io.save without a filepath "
+                                f"goes to {original or 'nowhere, because this scene was never saved'}.")}
         if action == "clear":
             import os
             path = globals().get("_OPENCLAW_HISTORY_SNAPSHOT")
@@ -8116,6 +8392,9 @@ def handle_history(params):
         return {"error": f"history {action} failed: {exc}", "action": action}
     return {"error": f"Unknown history action: {action}"}
 
+
+_OPENCLAW_HISTORY_NAMES = []
+_OPENCLAW_HISTORY_ORIGINAL = {}
 
 HANDLERS = {
     "product_material": handle_product_material,
@@ -8340,7 +8619,13 @@ def handle_client_session(sock, semaphore=None):
             response_event = threading.Event()
             response_holder = [None]
 
+            state = {"started": False, "cancelled": False}
+
             def callback(d=data, evt=response_event, holder=response_holder):
+                if state["cancelled"]:
+                    evt.set()
+                    return
+                state["started"] = True
                 try:
                     holder[0] = process_command(d)
                 except Exception as e:
@@ -8349,8 +8634,20 @@ def handle_client_session(sock, semaphore=None):
                     evt.set()
 
             command_queue.put(callback)
-            # 600s timeout — Cycles renders can take 3-5 min per frame
-            response_event.wait(timeout=600.0)
+            deadline = time.time() + EXEC_TIMEOUT
+            while not response_event.wait(timeout=0.25) and time.time() < deadline:
+                # A caller that gave up closes its socket. Drop its command if it has not started, so
+                # a retry cannot make Blender do the same work twice.
+                if not state["started"] and select.select([sock], [], [], 0)[0]:
+                    try:
+                        gone = sock.recv(1, socket.MSG_PEEK) == b""
+                    except BlockingIOError:
+                        gone = False
+                    except OSError:
+                        gone = True
+                    if gone:
+                        state["cancelled"] = True
+                        return
 
             resp = response_holder[0] if response_holder[0] is not None else {"error": "Timeout waiting for Blender execution"}
             if not isinstance(resp, dict):
@@ -8426,6 +8723,12 @@ def _accept_client(client_sock, client_addr, semaphore):
         return False
 
 
+def _error_site(exc):
+    """'function:line' of the deepest add-on frame, enough to find the cause without a full traceback."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    return f"{os.path.basename(frames[-1].filename)}:{frames[-1].lineno} in {frames[-1].name}" if frames else None
+
+
 def process_command(data):
     """Route a command to its handler and return the result."""
     command = data.get("command")
@@ -8438,6 +8741,8 @@ def process_command(data):
             "error": f"Unknown command: {command}. Available: {sorted(HANDLERS.keys())}",
         }
 
+    global _busy
+    _busy = {"command": command, "started": time.time()}
     try:
         if _human_recorder is not None:
             # Attribute operators run inside an agent command to the agent,
@@ -8450,9 +8755,13 @@ def process_command(data):
     except Exception as e:
         return {
             "id": request_id,
-            "error": str(e).encode("utf-8", errors="replace").decode("utf-8"),
+            "error": (str(e).strip() or type(e).__name__).encode("utf-8", errors="replace").decode("utf-8"),
+            "error_type": type(e).__name__,
+            "where": _error_site(e),
             "traceback": traceback.format_exc().encode("utf-8", errors="replace").decode("utf-8"),
         }
+    finally:
+        _busy = None
 
 
 def socket_server_thread():

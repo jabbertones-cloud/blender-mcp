@@ -221,20 +221,82 @@ LIGHTING_DEFS = {
 }
 
 
+def _fcurves(id_data):
+    """F-curves of an object or datablock: legacy actions (4.x) and layered actions (5.x)."""
+    action = id_data.animation_data.action if id_data.animation_data else None
+    if action is None:
+        return []
+    if hasattr(action, "fcurves"):
+        return list(action.fcurves)
+    return [fc for layer in action.layers for strip in layer.strips for bag in strip.channelbags for fc in bag.fcurves]
+
+
+def _set_product_world(scene, params, rig):
+    """HDRI beats gradient beats the rig's plain colour. Reuses the scene's world."""
+    import math
+    import os
+    hdri = params.get("hdri_path")
+    if hdri and not os.path.isfile(hdri):
+        raise ValueError(f"HDRI file not found: {hdri}. Pass an existing .hdr or .exr path, or leave hdri_path out.")
+    if not (hdri or params.get("gradient_bg") or rig.get("world")):
+        return None
+    world = scene.world or bpy.data.worlds.new("World")
+    scene.world = world
+    world.use_nodes = True
+    tree = world.node_tree
+    tree.nodes.clear()
+    out = tree.nodes.new("ShaderNodeOutputWorld")
+    background = tree.nodes.new("ShaderNodeBackground")
+    background.name = "Background"
+    tree.links.new(background.outputs["Background"], out.inputs["Surface"])
+    if hdri or params.get("gradient_bg"):
+        coords = tree.nodes.new("ShaderNodeTexCoord")
+        mapping = tree.nodes.new("ShaderNodeMapping")
+        tree.links.new(coords.outputs["Generated"], mapping.inputs["Vector"])
+    if hdri:
+        mapping.inputs["Rotation"].default_value[2] = math.radians(float(params.get("hdri_rotation") or 0))
+        image = tree.nodes.new("ShaderNodeTexEnvironment")
+        image.image = bpy.data.images.load(hdri, check_existing=True)
+        tree.links.new(mapping.outputs["Vector"], image.inputs["Vector"])
+        tree.links.new(image.outputs["Color"], background.inputs["Color"])
+        background.inputs["Strength"].default_value = float(params.get("hdri_strength", 1.5))
+        return "hdri"
+    if params.get("gradient_bg"):
+        mapping.inputs["Rotation"].default_value[1] = math.radians(90)  # run the gradient bottom to top
+        gradient = tree.nodes.new("ShaderNodeTexGradient")
+        ramp = tree.nodes.new("ShaderNodeValToRGB")
+        bottom, top = params.get("gradient_bottom") or [1.0, 1.0, 1.0], params.get("gradient_top") or [0.88, 0.90, 0.92]
+        ramp.color_ramp.elements[0].color = (*bottom[:3], 1.0)
+        ramp.color_ramp.elements[1].color = (*top[:3], 1.0)
+        tree.links.new(mapping.outputs["Vector"], gradient.inputs["Vector"])
+        tree.links.new(gradient.outputs["Color"], ramp.inputs[0])
+        tree.links.new(ramp.outputs["Color"], background.inputs["Color"])
+        return "gradient"
+    background.inputs["Color"].default_value = (*rig["world"][:3], 1.0)
+    background.inputs["Strength"].default_value = float(rig.get("world_str", 1.0))
+    return "color"
+
+
 def handle_product_lighting(params):
     import math
     _require_blender("product_lighting")
     scene = bpy.context.scene
     preset = str(params.get("preset", "product_studio"))
-    definition = LIGHTING_DEFS.get(preset)
+    # The server sends the rig for every advertised preset, so presets live in one place.
+    definition = params.get("definition") or LIGHTING_DEFS.get(preset)
     if definition is None:
-        raise ValueError(f"Unsupported lighting preset: {preset}")
+        raise ValueError(f"Unknown lighting preset '{preset}'. This add-on has {sorted(LIGHTING_DEFS)}; "
+                         f"update the add-on with setup.sh if the server offers more.")
+    world = _set_product_world(scene, params, definition)
     _remove_owned(scene, "product_light")
+    _remove_owned(scene, "product_shadow_catcher")
     created = []
     collection = _scene_collection(scene)
     for light_def in definition["lights"]:
         data = bpy.data.lights.new(name=f"OpenClaw_{light_def['name']}", type=light_def["type"])
         data.energy = light_def["energy"]
+        if light_def.get("color"):
+            data.color = light_def["color"][:3]
         if "size" in light_def and hasattr(data, "size"):
             data.size = light_def["size"]
         if "spot_size" in light_def and hasattr(data, "spot_size"):
@@ -243,25 +305,41 @@ def handle_product_lighting(params):
         _tag(obj, "product_light")
         collection.objects.link(obj)
         obj.location = light_def["loc"]
-        obj.rotation_euler = [math.radians(value) for value in light_def["rot"]]
+        if "rot" in light_def:
+            obj.rotation_euler = [math.radians(value) for value in light_def["rot"]]
+        else:
+            obj.rotation_euler = (-Vector(light_def["loc"])).to_track_quat("-Z", "Y").to_euler()
         created.append(obj.name)
-    return {"status": "ok", "preset": preset, "lights": created, "ownership": OWNER_VALUE}
+    catcher = None
+    if params.get("shadow_catcher"):
+        floor = min(((obj.matrix_world @ Vector(c)).z for obj in scene.objects if obj.type == "MESH" and obj.visible_get()
+                     for c in obj.bound_box), default=0.0)
+        mesh = bpy.data.meshes.new("OpenClaw_Shadow_Catcher")
+        mesh.from_pydata([(-10, -10, 0), (10, -10, 0), (10, 10, 0), (-10, 10, 0)], [], [(0, 1, 2, 3)])
+        obj = bpy.data.objects.new("OpenClaw_Shadow_Catcher", mesh)
+        _tag(obj, "product_shadow_catcher")
+        collection.objects.link(obj)
+        obj.location.z = floor - 0.001
+        obj.is_shadow_catcher = True
+        catcher = obj.name
+    return {"status": "ok", "preset": preset, "lights": created, "world": world, "shadow_catcher": catcher,
+            "ownership": OWNER_VALUE}
+
+
+CAMERA_STYLES = ("turntable", "hero_reveal", "detail_orbit")
 
 
 def handle_product_camera(params):
+    import math
     _require_blender("product_camera")
     scene = bpy.context.scene
     target_name = str(params.get("target_object", ""))
     target_obj = bpy.data.objects.get(target_name) if target_name else None
     if target_name and target_obj is None:
         raise ValueError(f"Target object not found: {target_name}")
-
-    previous_active = scene.camera
-    if previous_active is not None and not _owned(previous_active, "product_camera"):
-        scene[PREVIOUS_CAMERA_KEY] = previous_active.name
-    previous_camera = scene.get(PREVIOUS_CAMERA_KEY)
-    _remove_owned(scene, "product_camera")
-    _remove_owned(scene, "product_camera_target")
+    style = params.get("style", "turntable")
+    if style not in CAMERA_STYLES:
+        raise ValueError(f"Unknown camera style '{style}'. Use one of {list(CAMERA_STYLES)}.")
 
     frames = int(params.get("frames", 120))
     distance = float(params.get("camera_distance", 4.0))
@@ -270,15 +348,32 @@ def handle_product_camera(params):
     fstop = float(params.get("f_stop", 2.8))
     use_dof = bool(params.get("use_dof", True))
     fps = int(params.get("fps", 24))
-    if frames < 1 or distance <= 0 or focal <= 0 or fstop <= 0 or fps <= 0:
-        raise ValueError("Invalid camera setup parameters")
+    if frames < 2 or distance <= 0 or focal <= 0 or fstop <= 0 or fps <= 0:
+        raise ValueError("Invalid camera setup: frames must be 2 or more; distance, focal_length, f_stop and fps above 0.")
+
+    previous_active = scene.camera
+    if previous_active is not None and not _owned(previous_active, "product_camera"):
+        scene[PREVIOUS_CAMERA_KEY] = previous_active.name
+    previous_camera = scene.get(PREVIOUS_CAMERA_KEY)
+    _remove_owned(scene, "product_camera")
+    _remove_owned(scene, "product_camera_target")
+
+    # The move: start and end distance, lens and orbit angle for each style.
+    start = (float(params.get("start_distance") or distance), float(params.get("start_focal") or focal), 0.0)
+    end = (float(params.get("end_distance") or distance), float(params.get("end_focal") or focal), 0.0)
+    ease = "BEZIER"
+    if style == "turntable":
+        end, ease = (end[0], end[1], 360.0), "LINEAR"
+    elif style == "hero_reveal":
+        start = (float(params.get("start_distance") or distance * 2), float(params.get("start_focal") or focal * 0.7), 0.0)
+    else:
+        end = (float(params.get("end_distance") or distance * 0.6), end[1], float(params.get("orbit_angle") or 120.0))
 
     scene.render.fps = fps
     scene.frame_start = 1
     scene.frame_end = frames
     collection = _scene_collection(scene)
     cam_data = bpy.data.cameras.new("OpenClaw_Product_Camera")
-    cam_data.lens = focal
     cam_data.dof.use_dof = use_dof
     cam_data.dof.aperture_fstop = fstop
     if target_obj:
@@ -288,19 +383,47 @@ def handle_product_camera(params):
     collection.objects.link(cam_obj)
     scene.camera = cam_obj
 
+    # The camera hangs off an empty at the target's centre; turning the empty orbits the camera.
     target = bpy.data.objects.new("OpenClaw_Product_Target", None)
     _tag(target, "product_camera_target")
     collection.objects.link(target)
     if target_obj:
         target.location = _object_center_world(target_obj)
+    cam_obj.parent = target
     constraint = cam_obj.constraints.new("TRACK_TO")
     constraint.target = target
     constraint.track_axis = "TRACK_NEGATIVE_Z"
     constraint.up_axis = "UP_Y"
-    cam_obj.location = (target.location.x, target.location.y - distance, target.location.z + height)
+    # A turntable's last frame stops one step short of 360 degrees so the loop has no doubled frame.
+    last_key = frames + 1 if style == "turntable" else frames
+    for frame, (dist, lens, angle) in ((1, start), (last_key, end)):
+        cam_obj.location = (0.0, -dist, height)
+        cam_obj.keyframe_insert("location", frame=frame)
+        cam_data.lens = lens
+        cam_data.keyframe_insert("lens", frame=frame)
+        target.rotation_euler = (0.0, 0.0, math.radians(angle))
+        target.keyframe_insert("rotation_euler", index=2, frame=frame)
+    for datablock in (cam_obj, cam_data, target):
+        for curve in _fcurves(datablock):
+            for key in curve.keyframe_points:
+                key.interpolation = ease
+
+    # Prove the shot moves before calling it done.
+    path = []
+    for frame in (1, (1 + frames) // 2, frames):
+        scene.frame_set(frame)
+        path.append((_vec(cam_obj.matrix_world.translation), round(cam_data.lens, 3)))
+    if max((Vector(p[0]) - Vector(path[0][0])).length for p in path) < 1e-4 and len({p[1] for p in path}) == 1:
+        raise RuntimeError(f"Camera style '{style}' produced no motion. Give different start and end distances, "
+                           f"focal lengths or an orbit_angle.")
+    scene.frame_set(frames if style == "hero_reveal" else 1)  # a still then shows the composed frame
     return {
         "status": "ok",
         "camera": cam_obj.name,
+        "style": style,
+        "frames": frames,
+        "camera_path_world": [p[0] for p in path],
+        "lens_path_mm": [p[1] for p in path],
         "previous_camera": previous_camera,
         "target": target_name or None,
         "target_world": _vec(target.location),
@@ -331,7 +454,8 @@ def handle_product_material(params):
     if not obj:
         return {"error": f"Object {obj_name} not found"}
 
-    mat_name = params.get("material_name", "ProductMaterial")
+    # One material per object by default, so a second product does not repaint the first.
+    mat_name = params.get("material_name") or f"Product_{params.get('preset') or 'Material'}_{obj_name}"
     mat = bpy.data.materials.get(mat_name)
     if not mat:
         mat = bpy.data.materials.new(name=mat_name)
@@ -579,17 +703,7 @@ def handle_fcurve_edit(params):
     handle_type = params.get("handle_type")
 
     modified = 0
-    # Support both Blender 4.x action.fcurves and Blender 5.x slot action fcurves if applicable
-    action = obj.animation_data.action
-    if hasattr(action, "fcurves"):
-        fcurves = list(action.fcurves)
-    else:
-        fcurves = []
-        for layer in getattr(action, "layers", []):
-            for strip in getattr(layer, "strips", []):
-                for bag in getattr(strip, "channelbags", []):
-                    for fc in getattr(bag, "fcurves", []):
-                        fcurves.append(fc)
+    fcurves = _fcurves(obj)
     for fc in fcurves:
         if data_path in fc.data_path:
             if index == -1 or fc.array_index == index:
@@ -607,6 +721,11 @@ def handle_fcurve_edit(params):
                         except Exception:
                             pass
                     modified += 1
+
+    if not modified:
+        channels = sorted({f"{fc.data_path}[{fc.array_index}]" for fc in fcurves})
+        return {"error": f"No keyframes matched data_path '{data_path}' index {index}. Nothing was changed. "
+                         f"'{obj_name}' has {channels}."}
 
     return {
         "status": "ok",

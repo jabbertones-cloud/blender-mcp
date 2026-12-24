@@ -1,0 +1,745 @@
+{
+  "_about": "Corrections on top of the generated capability-schemas.json. 'add' declares arguments the Blender handler reads but the generated schema missed; 'remove' drops arguments no handler reads. scripts/check_contract.py fails when either list is needed and missing.",
+  "model.mesh_edit": {
+    "add": {
+      "edge_index": {
+        "type": "number",
+        "default": 0,
+        "description": "Read by the Blender handler."
+      },
+      "operation": {
+        "description": "Read by the Blender handler; optional."
+      }
+    }
+  },
+  "model.sculpt": {
+    "remove": [
+      "brush",
+      "dyntopo"
+    ],
+    "add": {
+      "adaptivity": {
+        "type": "number",
+        "default": 1.0,
+        "description": "Read by the Blender handler."
+      },
+      "axes": {
+        "type": "array",
+        "default": [],
+        "description": "Read by the Blender handler."
+      },
+      "brush_type": {
+        "type": "string",
+        "default": "draw",
+        "description": "Read by the Blender handler."
+      },
+      "detail_size": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "detail_type": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "enabled": {
+        "type": "boolean",
+        "default": true,
+        "description": "Read by the Blender handler."
+      },
+      "mode": {
+        "type": "string",
+        "default": "voxel",
+        "description": "Read by the Blender handler."
+      },
+      "multires_levels": {
+        "type": "number",
+        "default": 0,
+        "description": "Read by the Blender handler."
+      },
+      "multires_type": {
+        "type": "string",
+        "default": "CATMULL",
+        "description": "Read by the Blender handler."
+      },
+      "operation": {
+        "type": "string",
+        "default": "flood_fill",
+        "description": "Read by the Blender handler."
+      },
+      "points": {
+        "type": "array",
+        "default": [
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "description": "Read by the Blender handler."
+      },
+      "symmetry": {
+        "type": "string",
+        "default": "NONE",
+        "description": "Read by the Blender handler."
+      },
+      "use_front_faces_only": {
+        "description": "Read by the Blender handler; optional."
+      }
+    }
+  },
+  "model.geometry_nodes": {
+    "add": {
+      "count": {
+        "type": "number",
+        "default": 10,
+        "description": "Read by the Blender handler."
+      },
+      "count_x": {
+        "type": "number",
+        "default": 3,
+        "description": "Read by the Blender handler."
+      },
+      "count_y": {
+        "type": "number",
+        "default": 3,
+        "description": "Read by the Blender handler."
+      },
+      "count_z": {
+        "type": "number",
+        "default": 1,
+        "description": "Read by the Blender handler."
+      },
+      "curve_object": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "input": {
+        "type": "number",
+        "default": 0,
+        "description": "Read by the Blender handler."
+      },
+      "input_id": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "input_name": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "node_name": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "offset_x": {
+        "type": "number",
+        "default": 2.0,
+        "description": "Read by the Blender handler."
+      },
+      "offset_y": {
+        "type": "number",
+        "default": 2.0,
+        "description": "Read by the Blender handler."
+      },
+      "offset_z": {
+        "type": "number",
+        "default": 2.0,
+        "description": "Read by the Blender handler."
+      },
+      "profile": {
+        "type": "string",
+        "default": "circle",
+        "description": "Read by the Blender handler."
+      },
+      "radius": {
+        "type": "number",
+        "default": 0.1,
+        "description": "Read by the Blender handler."
+      },
+      "rotation_random": {
+        "type": "boolean",
+        "default": true,
+        "description": "Read by the Blender handler."
+      },
+      "scale_max": {
+        "type": "number",
+        "default": 1.2,
+        "description": "Read by the Blender handler."
+      },
+      "scale_min": {
+        "type": "number",
+        "default": 0.8,
+        "description": "Read by the Blender handler."
+      },
+      "scatter_object": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "seed": {
+        "type": "number",
+        "default": 0,
+        "description": "Read by the Blender handler."
+      },
+      "target_object": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "value": {
+        "description": "Read by the Blender handler; optional."
+      }
+    }
+  },
+  "material.shader_nodes": {
+    "add": {
+      "object_name": {
+        "description": "Read by the Blender handler; optional."
+      }
+    }
+  },
+  "uv.manage": {
+    "add": {
+      "cube_size": {
+        "type": "number",
+        "default": 1.0,
+        "description": "Read by the Blender handler."
+      }
+    }
+  },
+  "scene.lighting_preset": {
+    "add": {
+      "action": {
+        "type": "string",
+        "default": "studio",
+        "description": "Read by the Blender handler."
+      },
+      "exposure": {
+        "type": "number",
+        "default": 0.3,
+        "description": "Read by the Blender handler."
+      },
+      "sky_strength": {
+        "type": "number",
+        "default": 0.25,
+        "description": "Read by the Blender handler."
+      }
+    }
+  },
+  "scene.camera": {
+    "remove": [
+      "frames",
+      "height",
+      "radius"
+    ],
+    "add": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "look_at",
+          "frame_objects",
+          "set_properties",
+          "set_active",
+          "get_info"
+        ],
+        "description": "look_at aims at target; frame_objects moves the camera to fit objects; set_properties sets lens, clipping and depth of field. For an orbiting shot use product.camera style turntable."
+      }
+    }
+  },
+  "product.render_setup": {
+    "add": {
+      "engine": {
+        "type": "string",
+        "default": "CYCLES",
+        "description": "Read by the Blender handler."
+      }
+    }
+  },
+  "scene.render_audit": {
+    "add": {
+      "max_adaptive_threshold": {
+        "type": "number",
+        "default": 0.01,
+        "description": "Read by the Blender handler."
+      },
+      "max_exposure": {
+        "type": "number",
+        "default": 1.0,
+        "description": "Read by the Blender handler."
+      }
+    }
+  },
+  "animation.advanced": {
+    "add": {
+      "frames_per_bounce": {
+        "type": "number",
+        "default": 20,
+        "description": "Read by the Blender handler."
+      }
+    }
+  },
+  "physics.fluid": {
+    "add": {
+      "behavior": {
+        "type": "string",
+        "default": "INFLOW",
+        "description": "Read by the Blender handler."
+      },
+      "bubbles": {
+        "type": "boolean",
+        "default": false,
+        "description": "Read by the Blender handler."
+      },
+      "domain_name": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "effector_type": {
+        "type": "string",
+        "default": "COLLISION",
+        "description": "Read by the Blender handler."
+      },
+      "foam": {
+        "type": "boolean",
+        "default": false,
+        "description": "Read by the Blender handler."
+      },
+      "fuel_amount": {
+        "type": "number",
+        "default": 1.0,
+        "description": "Read by the Blender handler."
+      },
+      "noise_scale": {
+        "type": "number",
+        "default": 2,
+        "description": "Read by the Blender handler."
+      },
+      "smoke_color": {
+        "type": "array",
+        "default": [
+          0.7,
+          0.7,
+          0.7
+        ],
+        "description": "Read by the Blender handler."
+      },
+      "spray": {
+        "type": "boolean",
+        "default": false,
+        "description": "Read by the Blender handler."
+      },
+      "temperature": {
+        "type": "number",
+        "default": 1.0,
+        "description": "Read by the Blender handler."
+      },
+      "use_noise": {
+        "type": "boolean",
+        "default": true,
+        "description": "Read by the Blender handler."
+      }
+    }
+  },
+  "io.export": {
+    "add": {
+      "apply_modifiers": {
+        "type": "boolean",
+        "default": true,
+        "description": "Read by the Blender handler."
+      },
+      "bake_animation": {
+        "type": "boolean",
+        "default": false,
+        "description": "Read by the Blender handler."
+      },
+      "bake_types": {
+        "type": "array",
+        "default": [
+          "DIFFUSE"
+        ],
+        "description": "Read by the Blender handler."
+      },
+      "export_animation": {
+        "type": "boolean",
+        "default": false,
+        "description": "Read by the Blender handler."
+      },
+      "export_materials": {
+        "type": "boolean",
+        "default": true,
+        "description": "Read by the Blender handler."
+      },
+      "format": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "mesh_smooth_type": {
+        "type": "string",
+        "default": "FACE",
+        "description": "Read by the Blender handler."
+      },
+      "texture_size": {
+        "type": "number",
+        "default": 1024,
+        "description": "Read by the Blender handler."
+      }
+    }
+  },
+  "workflow.forensic_scene": {
+    "remove": [
+      "strength"
+    ],
+    "add": {
+      "add_signals": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "add_signs": {
+        "type": "boolean",
+        "default": true,
+        "description": "Read by the Blender handler."
+      },
+      "add_street_lights": {
+        "type": "boolean",
+        "default": true,
+        "description": "Read by the Blender handler."
+      },
+      "case_number": {
+        "type": "string",
+        "default": "Case No. 2026-CV-00000",
+        "description": "Read by the Blender handler."
+      },
+      "coefficient_of_restitution": {
+        "type": "number",
+        "default": 0.15,
+        "description": "Read by the Blender handler."
+      },
+      "count": {
+        "type": "number",
+        "default": 15,
+        "description": "Read by the Blender handler."
+      },
+      "cross_length": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "debris_type": {
+        "type": "string",
+        "default": "mixed",
+        "description": "Read by the Blender handler."
+      },
+      "disclaimer": {
+        "type": "string",
+        "default": "FOR DEMONSTRATIVE PURPOSES ONLY \u2014 NOT TO SCALE UNLESS NOTED",
+        "description": "Read by the Blender handler."
+      },
+      "driver_location": {
+        "type": "array",
+        "default": [
+          0,
+          0,
+          1.5
+        ],
+        "description": "Read by the Blender handler."
+      },
+      "driver_rotation": {
+        "type": "array",
+        "default": [
+          80,
+          0,
+          90
+        ],
+        "description": "Read by the Blender handler."
+      },
+      "duration_frames": {
+        "type": "number",
+        "default": 144,
+        "description": "Read by the Blender handler."
+      },
+      "duration_sec": {
+        "type": "number",
+        "default": 6,
+        "description": "Read by the Blender handler."
+      },
+      "exhibit_id": {
+        "type": "string",
+        "default": "Exhibit A",
+        "description": "Read by the Blender handler."
+      },
+      "expert_name": {
+        "type": "string",
+        "default": "Reconstruction Expert",
+        "description": "Read by the Blender handler."
+      },
+      "firm_name": {
+        "type": "string",
+        "default": "",
+        "description": "Read by the Blender handler."
+      },
+      "fps": {
+        "type": "number",
+        "default": 24,
+        "description": "Read by the Blender handler."
+      },
+      "friction_coefficient": {
+        "type": "number",
+        "default": 0.65,
+        "description": "Read by the Blender handler."
+      },
+      "ghost_color": {
+        "type": "array",
+        "default": [
+          0.3,
+          0.5,
+          1,
+          0.3
+        ],
+        "description": "Read by the Blender handler."
+      },
+      "height": {
+        "type": "number",
+        "default": 1.75,
+        "description": "Read by the Blender handler."
+      },
+      "impact_frame": {
+        "type": "number",
+        "default": 60,
+        "description": "Read by the Blender handler."
+      },
+      "impact_point": {
+        "type": "array",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "description": "Read by the Blender handler."
+      },
+      "impulse_ns": {
+        "type": "number",
+        "default": 0,
+        "description": "Read by the Blender handler."
+      },
+      "lane_width": {
+        "type": "number",
+        "default": 3.7,
+        "description": "Read by the Blender handler."
+      },
+      "orbit_distance": {
+        "type": "number",
+        "default": 20,
+        "description": "Read by the Blender handler."
+      },
+      "orbit_frames": {
+        "type": "number",
+        "default": 240,
+        "description": "Read by the Blender handler."
+      },
+      "orbit_height": {
+        "type": "number",
+        "default": 10,
+        "description": "Read by the Blender handler."
+      },
+      "ortho_scale": {
+        "type": "number",
+        "default": 50,
+        "description": "Read by the Blender handler."
+      },
+      "output_path": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "pants_color": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "pose": {
+        "type": "string",
+        "default": "standing",
+        "description": "Read by the Blender handler."
+      },
+      "preset": {
+        "type": "string",
+        "default": "presentation",
+        "description": "Read by the Blender handler."
+      },
+      "radius": {
+        "type": "number",
+        "default": 3,
+        "description": "Read by the Blender handler."
+      },
+      "resolution_x": {
+        "type": "number",
+        "default": 1920,
+        "description": "Read by the Blender handler."
+      },
+      "resolution_y": {
+        "type": "number",
+        "default": 1080,
+        "description": "Read by the Blender handler."
+      },
+      "scale_bar_length": {
+        "type": "number",
+        "default": 10,
+        "description": "Read by the Blender handler."
+      },
+      "severity": {
+        "type": "string",
+        "default": "moderate",
+        "description": "Read by the Blender handler."
+      },
+      "shirt_color": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "show_scale_bar": {
+        "type": "boolean",
+        "default": true,
+        "description": "Read by the Blender handler."
+      },
+      "show_timestamp": {
+        "type": "boolean",
+        "default": true,
+        "description": "Read by the Blender handler."
+      },
+      "signal_state": {
+        "type": "string",
+        "default": "red",
+        "description": "Read by the Blender handler."
+      },
+      "skid_width": {
+        "type": "number",
+        "default": 0.22,
+        "description": "Read by the Blender handler."
+      },
+      "spacing": {
+        "type": "number",
+        "default": 5,
+        "description": "Read by the Blender handler."
+      },
+      "spill_type": {
+        "type": "string",
+        "default": "coolant",
+        "description": "Read by the Blender handler."
+      },
+      "template": {
+        "type": "string",
+        "default": "t_intersection",
+        "description": "Read by the Blender handler."
+      },
+      "text_rotation": {
+        "type": "number",
+        "default": 0,
+        "description": "Read by the Blender handler."
+      },
+      "timestamp": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "total_frames": {
+        "type": "number",
+        "default": 144,
+        "description": "Read by the Blender handler."
+      },
+      "transparent_bg": {
+        "type": "boolean",
+        "default": false,
+        "description": "Read by the Blender handler."
+      },
+      "v1_spin_deg_per_sec": {
+        "type": "number",
+        "default": 45,
+        "description": "Read by the Blender handler."
+      },
+      "v1_start": {
+        "type": "array",
+        "default": [
+          -25,
+          0,
+          0
+        ],
+        "description": "Read by the Blender handler."
+      },
+      "v2_spin_deg_per_sec": {
+        "type": "number",
+        "default": -30,
+        "description": "Read by the Blender handler."
+      },
+      "v2_start": {
+        "type": "array",
+        "default": [
+          0,
+          -25,
+          0
+        ],
+        "description": "Read by the Blender handler."
+      },
+      "vehicle1": {
+        "type": "object",
+        "default": {},
+        "description": "Read by the Blender handler."
+      },
+      "vehicle2": {
+        "type": "object",
+        "default": {},
+        "description": "Read by the Blender handler."
+      },
+      "width": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "witness_location": {
+        "type": "array",
+        "default": [
+          15,
+          15,
+          1.7
+        ],
+        "description": "Read by the Blender handler."
+      }
+    }
+  },
+  "assets.polyhaven": {
+    "remove": [
+      "categories",
+      "texture_files"
+    ],
+    "add": {
+      "format": {
+        "type": "string",
+        "default": "blend",
+        "description": "Read by the Blender handler."
+      },
+      "keyword": {
+        "type": "string",
+        "default": "",
+        "description": "Read by the Blender handler."
+      }
+    }
+  },
+  "physics.particles": {
+    "add": {
+      "index": {
+        "description": "Read by the Blender handler; optional."
+      },
+      "physics_type": {
+        "description": "Read by the Blender handler; optional."
+      }
+    }
+  },
+  "physics.force_field": {
+    "add": {
+      "flow": {
+        "type": "number",
+        "default": 0.0,
+        "description": "Read by the Blender handler."
+      },
+      "inflow": {
+        "type": "number",
+        "default": 0.0,
+        "description": "Read by the Blender handler."
+      }
+    }
+  },
+  "scene.text": {
+    "add": {
+      "align_y": {
+        "description": "Read by the Blender handler; optional."
+      }
+    }
+  },
+  "image.manage": {
+    "add": {
+      "color": {
+        "type": "array",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "description": "Read by the Blender handler."
+      }
+    }
+  }
+}

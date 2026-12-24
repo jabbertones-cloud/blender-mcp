@@ -6,37 +6,20 @@ No MCP dependency is used here, so dispatch behavior is unit-testable.
 """
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Callable, Dict
 
-try:
-    from server.capability_registry import registry, Capability
-    from server.product_animation_tools import (
-        _gen_material_code,
-        _gen_lighting_code,
-        _gen_camera_code,
-        _gen_render_code,
-        _gen_compositor_code,
-        _gen_libmv_solve_code,
-        _gen_auto_weights_code,
-    )
-    from server.spatial_tools import _format_ascii_floor_plan, _load_dimensions_db, _resolve_alias
-    from server.visual_quality import critique_visual_evidence
-    from server.quality_loop import run_quality_loop
-except ModuleNotFoundError:
-    from capability_registry import registry, Capability
-    from product_animation_tools import (
-        _gen_material_code,
-        _gen_lighting_code,
-        _gen_camera_code,
-        _gen_render_code,
-        _gen_compositor_code,
-        _gen_libmv_solve_code,
-        _gen_auto_weights_code,
-    )
-    from spatial_tools import _format_ascii_floor_plan, _load_dimensions_db, _resolve_alias
-    from visual_quality import critique_visual_evidence
-    from quality_loop import run_quality_loop
+from server.capability_registry import registry, Capability
+from server.product_animation_tools import (
+    LIGHTING_DEFS,
+    MATERIAL_DEFS,
+    _gen_libmv_solve_code,
+    _gen_auto_weights_code,
+)
+from server.spatial_tools import _format_ascii_floor_plan, _load_dimensions_db, _resolve_alias, parse_placement_instruction
+from server.visual_quality import critique_visual_evidence
+from server.quality_loop import run_quality_loop
 
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_. -]{1,128}$")
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_./ -]{1,512}$")
@@ -54,8 +37,8 @@ WORKFLOW_SCHEMAS: Dict[str, dict] = {
     "workflow.forensic_recon": {"type": "object", "required": ["action"], "properties": {"action": {"type": "string"}}, "additionalProperties": True},
     "workflow.amazon_packshot": {"type": "object", "required": ["object_name"], "properties": {"object_name": {"type": "string"}, "material": {"type": ["string", "null"], "default": None}, "transparent_bg": {"type": "boolean", "default": True}}, "additionalProperties": False},
     "workflow.reference_attach": {"type": "object", "properties": {"path": {"type": "string"}, "role": {"type": "string"}, "tier": {"type": "string"}}, "additionalProperties": False},
-    "workflow.reference_score": {"type": "object", "properties": {"output_path": {"type": "string"}, "render_path": {"type": "string"}, "allow_unsolved": {"type": "boolean", "default": False}, "preview": {"type": "boolean", "description": "Fast draft score; set false to score the final-quality render."}}, "additionalProperties": False},
-    "workflow.reference_score_sequence": {"type": "object", "properties": {"frames": {"type": "array", "items": {"type": "string"}}, "allow_unsolved": {"type": "boolean", "default": False}}, "additionalProperties": False},
+    "workflow.reference_score": {"type": "object", "properties": {"output_path": {"type": "string"}, "render_path": {"type": "string", "description": "Score this existing picture instead of rendering a new one."}, "allow_unsolved": {"type": "boolean", "default": False}, "preview": {"type": "boolean", "description": "Fast draft score; set false to score the final-quality render."}}, "additionalProperties": False},
+    "workflow.reference_score_sequence": {"type": "object", "required": ["frames", "reference_frames"], "properties": {"frames": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Rendered frame files, in order."}, "reference_frames": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Reference frame files, one for each rendered frame, in the same order."}, "allow_unsolved": {"type": "boolean", "default": False}}, "additionalProperties": False},
     "workflow.reference_correct": {"type": "object", "properties": {"metrics": {"type": "object"}}, "additionalProperties": False},
     "workflow.reference_camera_solve": {"type": "object", "properties": {"path": {"type": "string"}}, "additionalProperties": False},
     "workflow.image_to_asset": {"type": "object", "properties": {"image_url": {"type": "string"}, "filepath": {"type": "string"}, "keyword": {"type": "string"}, "prompt": {"type": "string"}, "format": {"type": "string"}}, "additionalProperties": False},
@@ -96,8 +79,8 @@ WORKFLOW_DESCRIPTIONS = {
     "workflow.forensic_recon": "Run the forensic/accident reconstruction handler as one workflow after a scene inspect.",
     "workflow.amazon_packshot": "Amazon main-image packshot: square 1080, premium samples, product studio lighting, hero camera, transparent background by default.",
     "workflow.reference_attach": "Attach a still or video plate with a role and score tier for the numeric reference loop.",
-    "workflow.reference_score": "Render a still and score it against the attached reference with PSNR/SSIM/LPIPS. VLM is not the pass bit.",
-    "workflow.reference_score_sequence": "Score up to N sampled frames against the still/plate. Worst window is the verdict.",
+    "workflow.reference_score": "Render a still and measure it against the attached reference: PSNR, SSIM, colour difference, brightness ratio, and the three regions that differ most.",
+    "workflow.reference_score_sequence": "Compare a rendered animation with a reference animation frame by frame, including how much each moves. The worst frame is the verdict.",
     "workflow.reference_correct": "Map failing score metrics to the next typed capability key. Does not auto-execute repair.",
     "workflow.reference_camera_solve": "Solve camera from a video plate with allowlisted Blender libmv. Stills stay unsupported.",
     "workflow.image_to_asset": "Free mesh: local file, self-hosted TRELLIS.2/TripoSR worker, mapped Poly Haven CC0 models, optional Sketchfab downloadable. No paid generation APIs.",
@@ -106,7 +89,7 @@ WORKFLOW_DESCRIPTIONS = {
     "workflow.motion_from_video": "Compile a motion_spec to keyframes, or run allowlisted libmv detect/track/solve on a video plate.",
     "workflow.motion_qa": "Numeric foot-skate and pop checks from evaluated bone samples. No VLM.",
     "workflow.image_to_scene": "Free hero import, HDRI lighting match, shadow catcher, camera. Not photogrammetry.",
-    "workflow.viewport_multiview": "Capture front, right, top, and iso viewport stills in one workflow.",
+    "workflow.viewport_multiview": "Look at the scene from several sides in one call: front, back, left, right, top, iso. Each view frames all visible geometry.",
     "workflow.sequence": "Run a bounded sequence of canonical capabilities with one Blender undo boundary and automatic rollback on failure.",
 }
 
@@ -169,13 +152,63 @@ def _scene_delta(before: dict, after: dict) -> dict:
     return {"added": sorted(after_set - before_set), "removed": sorted(before_set - after_set), "count_before": before.get("object_count", 0), "count_after": after.get("object_count", 0)}
 
 
+def _material_arguments(args: dict) -> dict:
+    """Turn a preset name into the numbers the Blender handler sets; overrides win over the preset."""
+    preset = args.get("preset")
+    if preset not in MATERIAL_DEFS:
+        raise ValueError(f"Unknown material preset '{preset}'. Use one of: {', '.join(sorted(MATERIAL_DEFS))}.")
+    values = {"color": None, "metallic": 0.0, "roughness": 0.5, "transmission": 0.0, "ior": 1.5,
+              "coat_weight": 0.0, "coat_roughness": 0.03, "subsurface": 0.0, **MATERIAL_DEFS[preset]}
+    if args.get("color_override"):
+        values["color"] = args["color_override"]
+    if args.get("roughness_override") is not None:
+        values["roughness"] = args["roughness_override"]
+    values["color"] = (list(values["color"]) + [1.0])[:4]
+    return {"object_name": args.get("object_name"), "preset": preset, "material_name": args.get("material_name"),
+            "add_imperfections": bool(args.get("add_imperfections", False)), **values}
+
+
+def _lighting_arguments(args: dict) -> dict:
+    """Send the rig along with its name. product_studio stays the add-on's own rig."""
+    preset = args.get("preset")
+    if preset == "product_studio" or preset not in LIGHTING_DEFS:
+        return args
+    rig = LIGHTING_DEFS[preset]
+    # The server rigs face a camera on +X; product.camera shoots from -Y, so turn them a quarter turn.
+    lights = [{**light, "loc": [light["loc"][1], -light["loc"][0], light["loc"][2]]} for light in rig["lights"]]
+    return {**args, "definition": {**rig, "lights": lights}}
+
+
+def _semantic_place(args: dict, send_command) -> dict:
+    parsed = parse_placement_instruction(str(args.get("instruction") or ""))
+    obj, target = args.get("object_name") or parsed["object"], args.get("target_name") or parsed["target"]
+    relation = parsed["relation"]
+    if not (obj and target and relation):
+        return {"error": f"Could not read object, relation and target from '{args.get('instruction')}'. Nothing was moved. "
+                         "Name the relation in the instruction (on top of, next to, left of, right of, in front of, behind, "
+                         "below, inside) and pass object_name and target_name."}
+    if relation != "on_top_of":
+        return send_command("semantic_place", {"object": obj, "target": target, "relation": relation,
+                                               "dry_run": bool(args.get("dry_run", False))})
+    placement = send_command("spatial_find_placement", {"object": obj, "on_top_of": target})
+    if _has_error(placement):
+        return placement
+    location = placement.get("location") or placement.get("suggested_location")
+    if location is None:
+        return {"error": f"No free spot found for '{obj}' on '{target}'. Nothing was moved.", "placement": placement}
+    if args.get("dry_run"):
+        return {"dry_run": True, "location": location, "relation": relation}
+    moved = send_command("modify_object", {"name": obj, "location": location})
+    return moved if _has_error(moved) else {"object": obj, "target": target, "relation": relation, "location": moved.get("location")}
+
+
 def _execute_product(cap: Capability, args: dict, send_command) -> dict:
     key = cap.key
     if key == "product.material":
-        object_name = _require_safe_name(args.get("object_name"), "object_name")
-        return send_command("product_material", args)
+        _require_safe_name(args.get("object_name"), "object_name")
+        return send_command("product_material", _material_arguments(args))
     if key == "product.lighting":
-        return send_command("product_lighting", args)
+        return send_command("product_lighting", _lighting_arguments(args))
     if key == "product.camera":
         args["target_object"] = _require_safe_name(args.get("target_object"), "target_object")
         return send_command("product_camera", args)
@@ -189,8 +222,8 @@ def _execute_product(cap: Capability, args: dict, send_command) -> dict:
         results = {}
         material = args.get("material")
         if material:
-            results["material"] = send_command("product_material", {"preset": str(material), "object_name": object_name})
-        results["lighting"] = send_command("product_lighting", {"preset": str(args.get("lighting") or "product_studio"), "shadow_catcher": bool(args.get("shadow_catcher", True)), "gradient_bg": bool(args.get("gradient_bg", False))})
+            results["material"] = send_command("product_material", _material_arguments({"preset": str(material), "object_name": object_name}))
+        results["lighting"] = send_command("product_lighting", _lighting_arguments({"preset": str(args.get("lighting") or "product_studio"), "shadow_catcher": bool(args.get("shadow_catcher", True)), "gradient_bg": bool(args.get("gradient_bg", False))}))
         results["camera"] = send_command("product_camera", {"style": str(args.get("camera_style") or "turntable"), "target_object": object_name, "frames": frames, "camera_distance": float(args.get("camera_distance", 4.0)), "camera_height": float(args.get("camera_height", 1.2)), "focal_length": float(args.get("focal_length", 50.0)), "f_stop": float(args.get("f_stop", 2.8)), "use_dof": bool(args.get("use_dof", True)), "fps": fps})
         results["render"] = send_command("product_render_setup", {"quality": str(args.get("quality") or "balanced"), "resolution": str(args.get("resolution") or "1080p"), "transparent_bg": bool(args.get("transparent_bg", True)), "output_path": output_path, "output_format": "PNG", "bloom": bool(args.get("bloom", True)), "vignette": bool(args.get("vignette", True))})
         if bool(args.get("auto_render", False)):
@@ -254,7 +287,9 @@ def execute_canonical(key: str, arguments: dict, send_command, *, observe_visual
     if key == "io.export" and str(args.get("filepath", "")).lower().endswith(".glb"):
         from server.gltf_validation import file_signature
         glb_before = file_signature(args["filepath"])
-    if key.startswith("product."):
+    if key == "scene.semantic_place":
+        result = _semantic_place(args, send_command)
+    elif key.startswith("product."):
         result = _execute_product(cap, args, send_command)
     elif key in {"scene.spatial_query", "scene.dimensions", "scene.floor_plan"}:
         result = _execute_spatial_adapter(key, args, send_command)
@@ -264,6 +299,8 @@ def execute_canonical(key: str, arguments: dict, send_command, *, observe_visual
     if _has_error(result):
         response["status"] = "failed"
         response["error"] = result.get("error", "capability execution failed") if isinstance(result, dict) else "capability execution failed"
+        if isinstance(result, dict) and result.get("outcome_uncertain"):
+            response["outcome_uncertain"] = True
         return response
     response["status"] = "ok"
     if key == "io.export" and str(args.get("filepath", "")).lower().endswith(".glb"):
@@ -355,10 +392,7 @@ def _tag_free(imported: dict, source: str, **extra) -> dict:
 
 
 def _maybe_reference_score(send_command, steps: list, *, allow_unsolved: bool = False) -> dict | None:
-    try:
-        from server import reference_loop
-    except ModuleNotFoundError:
-        import reference_loop
+    from server import reference_loop
     state = reference_loop.get_state()
     if not reference_loop.still_path():
         return None
@@ -374,10 +408,7 @@ def _maybe_reference_score(send_command, steps: list, *, allow_unsolved: bool = 
 
 
 def _apply_mapped_hdri(args: dict, send_command, steps: list):
-    try:
-        from server.free_stack import hdri_search_terms
-    except ModuleNotFoundError:
-        from free_stack import hdri_search_terms
+    from server.free_stack import hdri_search_terms
     asset_id = args.get("asset_id")
     keyword = str(args.get("keyword") or args.get("prompt") or "studio")
     if not asset_id:
@@ -411,10 +442,7 @@ def _free_import_mesh(args: dict, send_command, steps: list, default_keyword: st
     import os
     import urllib.request
 
-    try:
-        from server.free_stack import fail_hints, polyhaven_search_terms, sketchfab_enabled
-    except ModuleNotFoundError:
-        from free_stack import fail_hints, polyhaven_search_terms, sketchfab_enabled
+    from server.free_stack import fail_hints, polyhaven_search_terms, sketchfab_enabled
 
     local = args.get("filepath")
     if local:
@@ -485,18 +513,16 @@ def _free_import_mesh(args: dict, send_command, steps: list, default_keyword: st
 
 
 def _execute_recreate(key: str, args: dict, send_command, steps: list, run, fail) -> dict:
-    try:
-        from server import reference_loop
-        from server.free_stack import mixamo_fbx_path
-        from server.motion_spec import compile_motion_spec
-        from server.motion_qa import score_motion_qa
-    except ModuleNotFoundError:
-        import reference_loop
-        from free_stack import mixamo_fbx_path
-        from motion_spec import compile_motion_spec
-        from motion_qa import score_motion_qa
+    from server import reference_loop
+    from server.free_stack import mixamo_fbx_path
+    from server.motion_spec import compile_motion_spec
+    from server.motion_qa import score_motion_qa
 
     if key == "workflow.reference_attach":
+        path = str(args.get("path") or "")
+        if not os.path.isfile(path):
+            return {"workflow": key, "status": "failed", "steps": steps,
+                    "error": f"Reference file not found: '{path}'. Nothing was attached. Pass the full path of an existing picture or video."}
         state = reference_loop.attach(args)
         return {"workflow": key, "status": "ok", "steps": steps, "reference": state}
 
@@ -530,8 +556,11 @@ def _execute_recreate(key: str, args: dict, send_command, steps: list, run, fail
             return {"workflow": key, "status": "failed", "error": "no still reference attached", "steps": steps}
         output_path = str(args.get("render_path") or args.get("output_path") or "/tmp/openclaw_ref_score.png")
         preview = bool(args.get("preview", state.get("tier") == "draft"))
-        if not run("scene.render", {"type": "image", "output_path": output_path, "preview": preview}, observe_visual=True):
-            return fail()
+        # render_path scores a picture that already exists; without it, render one now.
+        if not args.get("render_path"):
+            if not run("scene.render", {"type": "image", "output_path": output_path, "preview": preview}, observe_visual=False):
+                return fail()
+            output_path = steps[-1]["result"].get("output_path", output_path)
         metrics = reference_loop.score_render(ref_path, output_path, tier=state.get("tier") or "review")
         return {
             "workflow": key,
@@ -545,17 +574,18 @@ def _execute_recreate(key: str, args: dict, send_command, steps: list, run, fail
         state = reference_loop.get_state()
         if state.get("camera") is None and not bool(args.get("allow_unsolved", False)):
             return {"workflow": key, "status": "blocked", "blocking_reason": "camera_unsolved", "steps": steps}
-        ref_path = reference_loop.still_path()
         frames = list(args.get("frames") or [])
-        if not ref_path:
-            return {"workflow": key, "status": "failed", "error": "no still reference attached", "steps": steps}
-        seq = reference_loop.score_sequence(ref_path, frames, tier=state.get("tier") or "review")
+        seq = reference_loop.score_sequence(list(args.get("reference_frames") or []), frames, tier=state.get("tier") or "review")
         return {"workflow": key, "status": "ok" if seq.get("passed") else "failed", "steps": steps, **seq}
 
     if key == "workflow.match_reference_lighting":
         asset_id, err = _apply_mapped_hdri(args, send_command, steps)
         if err is not None:
             return fail()
+        if asset_id is None and not args.get("hdri_path"):
+            return {"workflow": key, "status": "failed", "steps": steps, "error": (
+                "No HDRI was applied, so the lighting does not match the reference yet. Pass hdri_path with a local .hdr or .exr "
+                "file, or another keyword if Poly Haven answered with no results.")}
         lighting_args = {
             "preset": args.get("preset") or "product_studio",
             "shadow_catcher": True,
@@ -570,7 +600,13 @@ def _execute_recreate(key: str, args: dict, send_command, steps: list, run, fail
         views = args.get("views") or ["front", "right", "top", "iso"]
         captures = []
         for view in views:
-            obs = send_command("viewport_capture", {"base64": True, "filepath": f"/tmp/openclaw_view_{view}.png"})
+            obs = send_command("viewport_capture", {"base64": True, "view": view, "filepath": f"/tmp/openclaw_view_{view}.png"})
+            if _has_error(obs):
+                return {"workflow": key, "status": "failed", "error": obs["error"], "steps": steps, "captures": captures}
+            if obs.get("view") != view:
+                return {"workflow": key, "status": "failed", "steps": steps, "error": (
+                    f"The add-on inside Blender ignored view '{view}' and would return the same picture for every view. "
+                    "It is older than this server: run ./setup.sh and restart Blender.")}
             captures.append({"view": view, "observation": obs})
             if not _has_visual_evidence(obs):
                 return {
@@ -596,6 +632,9 @@ def _execute_recreate(key: str, args: dict, send_command, steps: list, run, fail
         if spec and object_name:
             object_name = _require_safe_name(object_name, "object_name")
             ops = compile_motion_spec(spec, object_name)
+            if not ops:
+                return {"workflow": key, "status": "failed", "steps": steps, "error": (
+                    "motion_spec has no keyframes, so nothing was animated. Pass {'keyframes': [{'frame': 1, 'location': [0, 0, 0]}, ...]}.")}
             for op in ops:
                 if not run("animation.keyframe", op, observe_visual=False):
                     return fail()
@@ -625,6 +664,9 @@ def _execute_recreate(key: str, args: dict, send_command, steps: list, run, fail
         mesh_name = added[0]
         weights = send_command("execute_python", {"code": _gen_auto_weights_code(mesh_name)})
         steps.append({"capability": "rig.auto_weights", "result": weights})
+        if _has_error(weights):
+            return {"workflow": key, "status": "failed", "steps": steps, "object_name": mesh_name,
+                    "error": f"The character was imported but not rigged: {weights['error']}"}
         mixamo = mixamo_fbx_path(args)
         if mixamo:
             fbx = execute_canonical("io.import", {"filepath": _require_safe_path(str(mixamo), "mixamo_fbx")}, send_command, observe_visual=False)
@@ -695,6 +737,19 @@ def _execute_recreate(key: str, args: dict, send_command, steps: list, run, fail
     return fail()
 
 
+def _validate_workflow_arguments(key: str, args: dict) -> None:
+    from jsonschema import Draft202012Validator
+    allowed = list(WORKFLOW_SCHEMAS[key].get("properties", {}))
+    unknown = [name for name in args if name not in allowed]
+    if unknown:
+        raise ValueError(f"'{key}' has no argument {', '.join(map(repr, unknown))}. Nothing was run. "
+                         f"Valid arguments: {', '.join(allowed)}.")
+    errors = sorted(Draft202012Validator(WORKFLOW_SCHEMAS[key]).iter_errors(args), key=lambda err: list(err.path))
+    if errors:
+        where = ".".join(str(part) for part in errors[0].path) or "<root>"
+        raise ValueError(f"Invalid arguments for '{key}' at {where}: {errors[0].message}. Nothing was run.")
+
+
 def execute_workflow(key: str, arguments: dict, send_command) -> dict:
     if key not in WORKFLOW_SCHEMAS:
         raise KeyError(f"Unknown workflow capability: {key}")
@@ -710,15 +765,14 @@ def execute_workflow(key: str, arguments: dict, send_command) -> dict:
             return (render_queue_api.submit(args) if key == "workflow.render_enqueue" else render_queue_api.status(args))
         except (OSError, ValueError, RedisError) as exc:
             return {"status": "blocked", "error": f"Render queue unavailable or invalid: {type(exc).__name__}"}
+    if key != "workflow.forensic_recon":  # its extra arguments are checked by the capability it calls
+        _validate_workflow_arguments(key, args)
     if key == "workflow.quality_inspect":
         from jsonschema import Draft202012Validator
         errors = list(Draft202012Validator(WORKFLOW_SCHEMAS[key]).iter_errors(args))
         if errors:
             raise ValueError(errors[0].message)
-        try:
-            from server.scene_quality_adapter import inspect_saved_scene
-        except ModuleNotFoundError:
-            from scene_quality_adapter import inspect_saved_scene
+        from server.scene_quality_adapter import inspect_saved_scene
         return {"workflow": key, **inspect_saved_scene(args)}
     steps = []
 
