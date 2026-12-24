@@ -8382,7 +8382,6 @@ def handle_history(params):
                     "warning": (f"The scene was restored from a temporary copy. The next io.save without a filepath "
                                 f"goes to {original or 'nowhere, because this scene was never saved'}.")}
         if action == "clear":
-            import os
             path = globals().get("_OPENCLAW_HISTORY_SNAPSHOT")
             if path and os.path.exists(path):
                 os.unlink(path)

@@ -299,12 +299,23 @@ def video_and_exr_output_work(lab):
 
 
 @check
+def good_sequence_runs(lab):
+    result = lab.mcp.run("workflow.sequence", steps=[
+        {"capability": "scene.modify_object", "arguments": {"name": "Cube", "location": [1, 2, 3]}, "observe_visual": False},
+        {"capability": "scene.create_object", "arguments": {"type": "cone", "name": "Second"}, "observe_visual": False}])
+    done = lab.blender(lambda: list(bpy.data.objects["Cube"].location) == [1, 2, 3] and "Second" in bpy.data.objects)
+    expect(result.get("status") == "ok" and done, f"A two-step sequence did not finish: {result.get('error') or result.get('history')}.")
+
+
+@check
 def failed_sequence_restores_scene_and_file(lab):
     mine = lab.path("mine.blend")
     lab.blender(lambda: bpy.ops.wm.save_as_mainfile(filepath=mine))
-    lab.mcp.run("workflow.sequence", steps=[
+    result = lab.mcp.run("workflow.sequence", steps=[
         {"capability": "scene.modify_object", "arguments": {"name": "Cube", "location": [9, 9, 9]}, "observe_visual": False},
         {"capability": "scene.modify_object", "arguments": {"name": "Missing"}, "observe_visual": False}])
+    expect(result.get("failed_step") == 1 and (result.get("rollback") or {}).get("status") == "ok",
+           f"The sequence never got to its second step, or could not roll back: {result.get('error') or result.get('rollback')}.")
     expect(lab.blender(lambda: list(bpy.data.objects["Cube"].location)) == [0, 0, 0], "The failed sequence left its first step in the scene.")
     lab.mcp.run("scene.modify_object", name="Cube", location=[2, 0, 0])
     before = os.path.getmtime(mine)
