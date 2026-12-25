@@ -168,7 +168,7 @@ def _still(args: dict, send_command) -> dict:
         return {"status": "failed", "error": finished.get("error")}
     seen, made = _clear(reference, _LAST["ignore"]), _clear(finished["render"], _LAST["ignore"])
     after = reference_loop.score_render(seen, made, tier=tier)
-    worse = after["psnr"] < before["psnr"]
+    worse = after["psnr"] < before["psnr"] - 0.2  # less is render noise
     if worse:
         send_command("fit_finish", {"undo": True})
         _LAST.clear()

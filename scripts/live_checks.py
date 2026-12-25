@@ -293,6 +293,17 @@ def glb_export_and_mesh_imports_work(lab):
 
 
 @check
+def an_import_keeps_its_textures_and_moves_as_one(lab):
+    model = str(lab.options.repo / "models" / "sedan.glb")
+    result = lab.mcp.run("io.import", filepath=model, name="Car", location=[2, 1, 0], rotation=[0, 0, 90], longest_side=4)
+    pink, low, high = lab.blender(lambda: (
+        [i.name for i in bpy.data.images if i.source == "FILE" and not i.packed_file and not os.path.isfile(bpy.path.abspath(i.filepath))],
+        *[[f((o.matrix_world @ __import__("mathutils").Vector(c))[k] for o in bpy.data.objects["Car"].children_recursive if o.type == "MESH" for c in o.bound_box) for k in range(3)] for f in (min, max)]))
+    expect(not pink and not (result["result"] or {}).get("missing_textures"), f"The car shows pink, {pink} not found: its textures are in a folder further down.")
+    expect(abs(high[0] - low[0] - 4) < 0.05 and abs(low[2]) < 0.05 and abs((low[1] + high[1]) / 2 - 1) < 0.1, f"The car reaches from {low} to {high}, not 4 m long on the ground at [2, 1].")
+
+
+@check
 def video_and_exr_output_work(lab):
     lab.blender(lambda: setattr(bpy.context.scene, "frame_end", 3))
     for name, extension in (("EXR", ".exr"), ("MP4", ".mp4")):
@@ -496,6 +507,38 @@ def matching_pieces_stay_matching(lab):
     sizes, board = lab.blender(lambda: ([[round(v, 4) for v in bpy.data.objects[f"Ball{i}"].scale] for i in range(3)], bpy.data.objects["Cube"].location[:]))
     expect(sizes[0] == sizes[1] == sizes[2] and sizes[0][0] > 0.85, f"Three equal balls now measure {sizes} ({result.get('error')}): fit one size for pieces of one kind.")
     expect(max(abs(v) for v in board[:2]) < 1e-4, f"The board moved to {board}. With no floor in view, that is the camera's to explain.")
+
+
+@check
+def a_fit_keeps_a_good_layout_when_something_is_missing(lab):
+    def street():
+        """Nine blocks, and a dark wall with a caption that only the reference has."""
+        hidden_scene()
+        for i in range(8):
+            bpy.ops.mesh.primitive_cube_add(size=0.7, location=(-3 + i * 0.9, 1.5 + (i % 3), -0.65), rotation=(0, 0, i))
+            bpy.context.object.name = f"Block{i}"
+            bpy.context.object.data.materials.append(bpy.data.materials["Cube"])
+        bpy.ops.mesh.primitive_cube_add(size=1, location=(-2, 9, 1), scale=(9, 0.2, 5))
+        bpy.context.object.name = "Wall"
+
+    def caption(path):
+        picture = bpy.data.images.load(path)
+        width, height = picture.size
+        pixels = list(picture.pixels)
+        pixels[:width * (height // 8) * 4] = [1.0] * (width * (height // 8) * 4)
+        picture.pixels = pixels
+        picture.save()
+
+    def places():
+        return {o.name: o.matrix_world.translation[:] for o in bpy.data.objects if o.type == "MESH"}
+    lab.blender(street)
+    lab.mcp.run("scene.render", output_path=lab.path("street.png"))
+    lab.blender(lambda: (caption(lab.path("street.png")), bpy.data.objects.remove(bpy.data.objects["Wall"])))
+    before = lab.blender(places)
+    result = lab.mcp.run("workflow.reference_fit", reference=lab.path("street.png"), what=["camera", "objects"], ignore=[[0, 0.87, 1, 1]], max_seconds=20)
+    after = lab.blender(places)
+    lost = {n: round(sum((a - b) ** 2 for a, b in zip(after[n], before[n])) ** 0.5, 2) for n in before if n != "Floor"}
+    expect(result.get("status") == "ok" and max(lost.values()) < 0.25, f"Everything stood right, yet the fit moved things by {lost} ({result.get('error')}) to make up for a wall and a caption the scene lacks.")
 
 
 @check
