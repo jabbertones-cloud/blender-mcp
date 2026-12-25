@@ -158,16 +158,18 @@ Default bridge address:
 
 Multi-instance convention remains 9876–9885.
 
-## Router tests: trusted CI floor
+## Prove it works in a real Blender
 
-Run locally:
+There are no fixture tests here (see `TESTS-REMOVED.md`). Two scripts use the product itself instead:
 
 ```bash
-python -m pip install pytest pydantic
-python -m pytest tests/test_tool_choice.py tests/test_act_dispatch.py tests/test_capability_router.py -q
+python scripts/check_contract.py      # 1 second, no Blender: does every advertised argument reach code that reads it?
+python scripts/live_checks.py         # about a minute: calls the MCP in a real Blender and reads the result from bpy
 ```
 
-The `Tool Routing Gate` workflow hard-fails if routing modules do not compile or these tests fail. It does **not** use `continue-on-error`, `|| true`, or an offline-success fallback.
+`live_checks.py` needs Blender's `bpy` package, or run it inside Blender:
+`blender -b --python scripts/live_checks.py -- --server-python .venv/bin/python`.
+When a check fails, its message says what to change. When you find a new fault, add the check that shows it before the fix.
 
 ## Evaluation status
 

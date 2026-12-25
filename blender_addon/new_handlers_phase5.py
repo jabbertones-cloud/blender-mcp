@@ -403,9 +403,10 @@ def handle_camera_advanced(params):
         cam = _get_obj(name)
         target_name = params.get("target")
         target = _get_obj(target_name)
-        direction = target.location - cam.location
-        cam.rotation_mode = "QUATERNION"
-        cam.rotation_quaternion = direction.to_track_quat("-Z", "Y")
+        bpy.context.view_layer.update()
+        direction = target.matrix_world.translation - cam.matrix_world.translation
+        cam.rotation_mode = "XYZ"  # later euler rotations are ignored in quaternion mode
+        cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
         return {"camera": name, "target": target_name}
     if action == "set_properties":
         cam = _get_obj(name)
@@ -435,8 +436,8 @@ def handle_camera_advanced(params):
         # Look at center
         center = Vector((cx, cy, cz))
         direction = center - cam.location
-        cam.rotation_mode = "QUATERNION"
-        cam.rotation_quaternion = direction.to_track_quat("-Z", "Y")
+        cam.rotation_mode = "XYZ"  # later euler rotations are ignored in quaternion mode
+        cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
         return {"camera": name, "framed": [o.name for o in objs], "center": [cx, cy, cz]}
     return {"error": f"Unknown action '{action}'", "next_step": "try look_at / frame_objects / set_active / set_properties / get_info"}
 

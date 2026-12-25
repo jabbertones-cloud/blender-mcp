@@ -33,7 +33,16 @@ def _load_schema_overrides() -> dict[str, dict]:
     return data
 
 
+_OVERLAY_PATH = _SCHEMA_PATH.with_name("capability-schema-overlays.json")
+
+
+def _load_overlays() -> dict[str, dict]:
+    data = json.loads(_OVERLAY_PATH.read_text(encoding="utf-8"))
+    return {key: value for key, value in data.items() if not key.startswith("_")}
+
+
 _SCHEMA_OVERRIDES = _load_schema_overrides()
+_SCHEMA_OVERLAYS = _load_overlays()
 
 
 class CapabilityArgumentsInvalid(ValueError):
@@ -44,7 +53,12 @@ def _schema_for(key: str) -> dict:
     schema = _SCHEMA_OVERRIDES.get(key)
     if not isinstance(schema, dict):
         raise RuntimeError(f"guided capability '{key}' has no generated input schema")
-    return schema
+    overlay = _SCHEMA_OVERLAYS.get(key, {})
+    removed = set(overlay.get("remove", ()))
+    properties = {name: spec for name, spec in schema.get("properties", {}).items() if name not in removed}
+    properties.update(overlay.get("add", {}))
+    # Every argument is declared, so an undeclared one is a mistake. Handlers would drop it without a word.
+    return {**schema, "properties": properties, "additionalProperties": False}
 
 
 @dataclass(frozen=True)
@@ -250,7 +264,18 @@ class CapabilityRegistry:
 
     def validate_arguments(self, key: str, params: dict | None) -> dict:
         cap = self.resolve_tool(key)
-        payload = params or {}
+        # null means "leave it alone"; handlers that test `"x" in params` would otherwise try to apply None.
+        payload = {name: value for name, value in (params or {}).items() if value is not None}
+        allowed = list(cap.input_schema.get("properties", {}))
+        unknown = [name for name in payload if name not in allowed]
+        if unknown:
+            import difflib
+            guess = difflib.get_close_matches(unknown[0], allowed, n=1, cutoff=0.5)
+            raise CapabilityArgumentsInvalid(
+                f"'{cap.key}' has no argument {', '.join(repr(name) for name in unknown)}. Nothing was changed. "
+                + (f"Did you mean '{guess[0]}'? " if guess else "")
+                + f"Valid arguments: {', '.join(allowed) or 'none'}."
+            )
         validator = Draft202012Validator(cap.input_schema)
         errors = sorted(validator.iter_errors(payload), key=lambda err: list(err.path))
         if errors:

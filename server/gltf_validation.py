@@ -27,6 +27,10 @@ def validate_export(filepath: str, previous=None) -> dict:
             return {"valid": False, "error": "GLB export did not update the existing file"}
         result = subprocess.run([shutil.which("node") or "/opt/homebrew/bin/node", str(_VALIDATOR), str(path)], capture_output=True,
                                 text=True, timeout=45, check=False)
+        if "Cannot find module" in result.stderr:
+            return {"valid": False, "validator_missing": True, "error": (
+                f"The GLB was written to {path}, but it could not be checked because the Khronos validator is not installed. "
+                f"Run 'npm install' in {_VALIDATOR.parents[1]}, then export again.")}
         report = json.loads(result.stdout)
         if result.returncode or report.get("valid") is not True:
             return {"valid": False, "error": "Khronos validator rejected exported GLB", "report": report}
