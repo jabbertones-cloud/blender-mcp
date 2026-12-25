@@ -478,6 +478,66 @@ def a_motion_fit_follows_and_undoes(lab):
 
 
 @check
+def a_rig_moves_with_the_fit_and_its_bones_follow(lab):
+    def rig():
+        """Two blocks on two bones. A character is the same thing with more of them."""
+        hidden_scene()
+        bpy.data.objects.remove(bpy.data.objects["Cube"])
+        data = bpy.data.armatures.new("Rig")
+        holder = bpy.data.objects.new("Rig", data)
+        bpy.context.collection.objects.link(holder)
+        bpy.context.view_layer.objects.active = holder
+        bpy.ops.object.mode_set(mode="EDIT")
+        for i in range(2):
+            bone = data.edit_bones.new(f"Bone{i}")
+            bone.head, bone.tail, bone.parent = (0, 0, -1 + 1.4 * i), (0, 0, 0.4 + 1.4 * i), data.edit_bones.get("Bone0") if i else None
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for i, color in enumerate(((0.8, 0.2, 0.05, 1), (0.05, 0.3, 0.8, 1))):
+            bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, -0.3 + 1.4 * i))
+            block = bpy.context.object
+            block.name, block.scale = f"Part{i}", (0.6, 0.4, 1.3)
+            made = bpy.data.materials.new(block.name)
+            made.use_nodes = True
+            block.data.materials.append(made)
+            principled(block.name).inputs["Base Color"].default_value = color
+            bpy.context.view_layer.update()
+            place = block.matrix_world.copy()
+            block.parent, block.parent_type, block.parent_bone = holder, "BONE", f"Bone{i}"
+            bpy.context.view_layer.update()
+            block.matrix_world = place
+        for bone in holder.pose.bones:
+            bone.rotation_mode = "XYZ"
+
+    def tip():
+        return [round(v, 3) for v in bpy.data.objects["Part1"].matrix_world.translation]
+    lab.blender(rig)
+    truth, files = [], []
+    for i, (low, high) in enumerate(((0, 0), (0.25, 0.3), (0.5, 0.6))):
+        def bend():
+            for name, angle in (("Bone0", low), ("Bone1", high)):
+                bpy.data.objects["Rig"].pose.bones[name].rotation_euler.z = angle
+            bpy.context.view_layer.update()
+        lab.blender(bend)
+        files.append(lab.path(f"bend_{i}.png"))
+        lab.mcp.run("scene.render", output_path=files[-1])
+        truth.append(lab.blender(tip))
+
+    def shift():
+        for bone in bpy.data.objects["Rig"].pose.bones:
+            bone.rotation_euler = (0, 0, 0)
+        bpy.data.objects["Rig"].location.x += 0.3
+    lab.blender(shift)
+    lab.mcp.run("workflow.reference_fit", reference=files[0], what=["objects"], max_seconds=15)
+    back = lab.blender(lambda: bpy.data.objects["Rig"].location.x)
+    expect(abs(back) < 0.06, f"The rig stands {back:.2f} m from where the picture has it: fit what a shape hangs on, not only free shapes.")
+    result = lab.mcp.run("workflow.reference_fit_motion", frames=files, animate=["Rig:Bone0", "Rig:Bone1"], max_seconds=40)
+    lab.blender(lambda: bpy.context.scene.frame_set(3))
+    end = lab.blender(tip)
+    miss = sum((a - b) ** 2 for a, b in zip(end, truth[-1])) ** 0.5
+    expect(miss < 0.25, f"The upper part ends {miss:.2f} m from the reference ({result.get('error')}, followed {result.get('movement_followed')}).")
+
+
+@check
 def video_frames_come_out_in_order(lab):
     lab.blender(lambda: setattr(bpy.context.scene, "frame_end", 5))
     for frame, x in ((1, -3), (5, 3)):

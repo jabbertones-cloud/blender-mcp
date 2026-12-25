@@ -177,9 +177,29 @@ def _center(objects):
     return (low + high) / 2
 
 
+SHAPES = {"MESH", "CURVE", "SURFACE", "FONT", "META", "POINTCLOUD", "VOLUME"}
+
+
+def _bounds(obj):
+    """World corners of an object with everything that hangs on it. A rig or an empty has no volume of its own."""
+    parts = [o for o in [obj, *obj.children_recursive] if o.type in SHAPES and not o.hide_render]
+    return [o.matrix_world @ Vector(c) for o in parts for c in o.bound_box] or [obj.matrix_world.translation.copy() for _ in range(8)]
+
+
+def _roots(solid):
+    """The things to move: each shape, or what the shape hangs on, such as its rig."""
+    out = []
+    for obj in solid:
+        while obj.parent is not None:
+            obj = obj.parent
+        if obj not in out:
+            out.append(obj)
+    return out
+
+
 def _solid(scene):
     """Visible things with volume. A floor or backdrop is not something to move around."""
-    kinds = {"MESH", "CURVE", "SURFACE", "FONT", "META", "POINTCLOUD", "VOLUME"}
+    kinds = SHAPES
     out = []
     for obj in scene.objects:
         if obj.type in kinds and not obj.hide_render and not getattr(obj, "is_shadow_catcher", False) and max(obj.dimensions) > 0:
@@ -249,8 +269,8 @@ class Pose(Block):
 
     def __init__(self, obj, reach, supports, group="objects", sizes=True):
         self.name, self.sizes = obj.name, sizes
-        self.size = max(max(obj.dimensions), 1e-3)
-        corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+        corners = _bounds(obj)
+        self.size = max(max(max(c[i] for c in corners) - min(c[i] for c in corners) for i in range(3)), 1e-3)
         self.foot = min(c.z for c in corners)
         resting = any(abs(self.foot - level) < 0.12 * self.size for level in supports)
         step, near = reach * 0.02, self.size
@@ -269,8 +289,8 @@ class Pose(Block):
     def rebase(self):
         obj = self.object
         world = obj.matrix_world
-        corners = [world @ Vector(c) for c in obj.bound_box]
-        middle = sum(corners, Vector()) / 8
+        corners = _bounds(obj)
+        middle = sum(corners, Vector()) / len(corners)
         self.pin = Vector((middle.x, middle.y, min(c.z for c in corners)))
         self.local = world.inverted_safe() @ self.pin
         self.rotation, self.scale = obj.matrix_basis.to_quaternion(), obj.scale.copy()
@@ -636,8 +656,8 @@ def _still_blocks(scene, groups, keep, paths):
         blocks += _world_blocks(scene)
     if "objects" in groups:
         distance = (center - camera.matrix_world.translation).length
-        for obj in solid:
-            if obj.name in keep or obj.parent is not None:
+        for obj in _roots(solid):
+            if obj.name in keep or obj.type in {"CAMERA", "LIGHT"}:
                 continue
             if _held(obj) or obj.rigid_body is not None and obj.rigid_body.type == "ACTIVE":
                 skipped.append(f"object '{obj.name}': a constraint or physics moves it")
@@ -1310,6 +1330,8 @@ class MotionFit(Search):
         self.rough = Level(*size(64), (4.0, 1.5), 8)
         self.sharp = Level(*size(128), (1.5, 0.6), 12)
         self.targets = {}
+        self.apart = self.np.array([(b.size / 2 if isinstance(b, Pose) and n in "xyz" else 0.4) for b in blocks for n in b.names])
+        self.jumps = any(isinstance(b, (Pose, BoneTurn)) for b in blocks)
         self.states, self.costs = [None] * len(pictures), [None] * len(pictures)
         self.keys = 0
 
@@ -1353,6 +1375,12 @@ class MotionFit(Search):
                 out.append(a + (b - a) * amount)
         return out
 
+    def facing(self, state, other):
+        """The first state's places with the other's rotations. A pale cone can roll over without the picture minding much,
+        and must get the chance to stand up again."""
+        paths = [path for block in self.blocks for _, path, _ in block.state()]
+        return [b if "rotation" in path and "bones" not in path else a for path, a, b in zip(paths, state, other)]
+
     def settle(self, i, guesses, slopes):
         """Find frame i, starting from the best of some guesses."""
         rough, sharp = self.target(i)
@@ -1377,6 +1405,14 @@ class MotionFit(Search):
         eye = self.scene.camera.matrix_world.translation.copy()
         lamps = [o for o in self.scene.objects if o.type == "LIGHT" and not o.hide_render]
         for block, at in zip(self.blocks, self.at):
+            if isinstance(block, BoneTurn):  # parents come first, and each starts from the best found so far
+                start = min(found, key=lambda row: row[0])[1]
+                for axis in range(3):
+                    for angle in (-0.7, -0.3, 0.3, 0.7):
+                        trial = start.copy()
+                        trial[at.start + axis] += angle
+                        found.append((self.cost(self.look(trial, self.rough) - rough), trial))
+                        yield
             if not isinstance(block, Pose):
                 continue
             here = block.pin.copy()
@@ -1397,7 +1433,7 @@ class MotionFit(Search):
         found.sort(key=lambda row: row[0])
         picks = [found[0]]
         for row in found[1:]:  # the runner-up only if it is another place, not the next step of the same one
-            if len(picks) < 3 and all(self.np.abs(row[1] - other[1]).max() > 0.5 * min(b.size for b in self.blocks if isinstance(b, Pose)) for other in picks):
+            if len(picks) < 3 and all((self.np.abs(row[1] - other[1]) / self.apart).max() > 1 for other in picks):
                 picks.append(row)
         states = []
         for _, x in picks:
@@ -1421,10 +1457,13 @@ class MotionFit(Search):
             self.stage = f"frame {i + 1} of {count}"
             self.scene.frame_set(frame)
             last = self.states[i - 1] if i else now
-            guesses = [last] + ([self.between(self.states[i - 2], last, 2)] if i > 1 else [])
+            guesses = [last]
+            if i > 1:
+                ahead = self.between(self.states[i - 2], last, 2)
+                guesses += [ahead, self.facing(ahead, self.states[0])]
             cost = yield from self.settle(i, guesses, slopes)
             typical = sorted(c for c in self.costs if c is not None)
-            if any(isinstance(b, Pose) for b in self.blocks) and typical and cost > max(2 * typical[len(typical) // 2], 2e-5):
+            if self.jumps and typical and cost > max(2 * typical[len(typical) // 2], 2e-5):
                 here = (cost, self.raw())
                 slopes = [None, None]
                 wider = yield from self.search_wider(i, slopes)
@@ -1445,9 +1484,10 @@ class MotionFit(Search):
                 guesses = [self.states[g] for g in (before, after) if g is not None] + [self.states[i]]
                 if len(guesses) == 3:
                     guesses.insert(0, self.between(self.states[before], self.states[after], (i - before) / (after - before)))
+                guesses += [self.facing(guesses[0], self.states[0])]
                 self.scene.frame_set(self.numbers[i])
                 cost = yield from self.settle(i, guesses, [None, None])
-                if cost > limit and any(isinstance(b, Pose) for b in self.blocks):
+                if cost > limit and self.jumps:
                     here = (cost, self.raw())
                     self.pose(guesses[0])
                     cost = yield from self.search_wider(i, [None, None])
