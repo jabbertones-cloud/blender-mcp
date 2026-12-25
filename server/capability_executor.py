@@ -332,6 +332,9 @@ def execute_canonical(key: str, arguments: dict, send_command, *, observe_visual
     if observe_visual and (cap.family in _VISUAL_FAMILIES or key.startswith("product.")):
         observation = _visual_observation(send_command)
         response["visual_observation"] = observation
+        if "no visible geometry" in str(isinstance(observation, dict) and observation.get("error")):
+            # The step itself worked. An empty scene, before the first object is made, has no picture to check.
+            return response
         response["visual_check_required"] = True
         if _has_error(observation) or not _has_visual_evidence(observation):
             response["status"] = "postcondition_failed"

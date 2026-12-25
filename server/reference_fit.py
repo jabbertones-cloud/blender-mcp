@@ -83,20 +83,20 @@ def _difference(reference, render):
 
 def _followed(wanted: list, copies: list) -> list[float]:
     """How much of the reference's own movement the copy has, frame by frame: 1 is all of it, 0 is no better than a
-    picture that never moves. PSNR alone rates a small or pale mover highly even when it is in the wrong place."""
-    from PIL import Image, ImageChops, ImageStat
+    picture that never moves. Each clip is measured against its own average picture, so a floor that looks a little
+    different in every frame does not count as bad movement."""
+    from PIL import Image
     first = _open(wanted[0])
-    size = tuple(max(8, round(v * 256 / max(first.size))) for v in first.size)
-    refs, got = ([_open(p).resize(size, Image.Resampling.BOX) for p in paths] for paths in (wanted, copies))
-    still = refs[0]
-    for n, picture in enumerate(refs[1:], 2):
-        still = Image.blend(still, picture, 1 / n)
+    size = tuple(max(8, round(v * 128 / max(first.size))) for v in first.size)
 
-    def apart(a, b):
-        return sum(ImageStat.Stat(ImageChops.difference(a, b)).sum2)
-    moves = [apart(ref, still) for ref in refs]
+    def movement(paths):
+        rows = [_open(p).resize(size, Image.Resampling.BOX).tobytes() for p in paths]
+        average = [sum(values) / len(rows) for values in zip(*rows)]
+        return [[v - m for v, m in zip(row, average)] for row in rows]
+    refs, got = movement(wanted), movement(copies)
+    moves = [sum(v * v for v in row) for row in refs]
     typical = max(sum(moves) / len(moves), 1.0)
-    return [round(1 - apart(ref, copy) / max(move, 0.3 * typical), 3) for ref, copy, move in zip(refs, got, moves)]
+    return [round(1 - sum((a - b) ** 2 for a, b in zip(ref, copy)) / max(move, 0.3 * typical), 3) for ref, copy, move in zip(refs, got, moves)]
 
 
 def _short(metrics: dict) -> dict:
@@ -164,7 +164,7 @@ def _still(args: dict, send_command) -> dict:
     elif not after.get("passed"):
         regions = ", ".join(row["region"] for row in after.get("furthest_regions") or [])
         out["next"] = (f"The numbers are fitted, so what is still off ({regions}) is something the scene does not have: a missing or wrong shape, a texture, or another lamp. "
-                       "Look at the difference picture, add it, then fit again.")
+                       "Look at the difference picture, add it, then fit again. A side that is lit in the reference and dark in the copy needs a lamp on that side.")
     return out
 
 
@@ -201,6 +201,14 @@ def _motion(args: dict, send_command) -> dict:
         started = send_command("fit_motion_start", {"frames": frames, "animate": args["animate"], "frame_start": int(args.get("frame_start", 1)), "frame_step": step, "fps": fps})
         if _failed(started):
             return {"status": "failed", "error": started.get("error")}
+        start = send_command("fit_frame", {"frame": int(args.get("frame_start", 1))})
+        match = reference_loop.score_render(frames[0], start["render"], tier=tier) if start.get("render") else {}
+        if match.get("psnr", 99) < 15:
+            send_command("fit_finish", {"undo": True})
+            wanted, copy = _open(frames[0]), _open(start["render"])
+            return {"status": "failed", "error": f"The scene is far from the first reference frame ({match['psnr']} dB), so there is nothing to follow yet. Match '{frames[0]}' with "
+                                                 "workflow.reference_fit first. Nothing was changed.", "frames": frames,
+                    "comparison": _picture([[wanted, copy, _difference(wanted, copy)]], [["reference 1", "copy", "difference x4"]])}
         _LAST.clear()
         _LAST.update(kind="motion", frames=frames, first=int(args.get("frame_start", 1)), step=step)
     searched = _search(send_command, float(args.get("max_seconds", 180)))

@@ -423,6 +423,14 @@ def color_management_applies_or_refuses(lab):
 
 
 @check
+def an_empty_scene_can_be_set_up(lab):
+    lab.mcp.run("scene.delete_object", names=[o["name"] for o in lab.mcp.run("scene.info")["result"]["objects"]])
+    for key, args in (("scene.render_settings", {"engine": "cycles", "samples": 16}), ("scene.world", {"color": [0, 0, 0], "strength": 0})):
+        result = lab.mcp.run(key, **args)
+        expect(result.get("status") == "ok", f"{key} in an empty scene says '{result.get('error')}': the setting was made, so there is nothing to report as failed.")
+
+
+@check
 def a_fit_finds_hidden_numbers_and_undoes(lab):
     path = lab.path("hidden.png")
     lab.blender(hidden_scene)

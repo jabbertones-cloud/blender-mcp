@@ -267,17 +267,19 @@ class Pose(Block):
     NAMES = ("x", "y", "turn", "size", "z", "lean_x", "lean_y", "width", "height")
     MAIN = NAMES[:4]
 
-    def __init__(self, obj, reach, supports, group="objects", sizes=True):
-        self.name, self.sizes = obj.name, sizes
+    def __init__(self, obj, reach, supports, group="objects", sizes=True, twin=False):
+        self.name, self.sizes = obj.name, sizes and not twin
+        self.common, self.last = {}, None  # what a Shared block adds, and what was set last
         corners = _bounds(obj)
         self.size = max(max(max(c[i] for c in corners) - min(c[i] for c in corners) for i in range(3)), 1e-3)
         self.foot = min(c.z for c in corners)
         resting = any(abs(self.foot - level) < 0.12 * self.size for level in supports)
         step, near = reach * 0.02, self.size
         rows = {"x": (step, 0.6 * near, 1e9), "y": (step, 0.6 * near, 1e9), "turn": (0.06, 0.8, 1e9), "size": (0.03, 0.35, 1.6),
-                "z": (step, (0.05 if resting else 0.5) * near, 1e9), "lean_x": (0.05, 0.05 if resting else 0.3, 1e9),
+                "z": (step, (0.05 if resting or twin else 0.5) * near, 1e9), "lean_x": (0.05, 0.05 if resting else 0.3, 1e9),
                 "lean_y": (0.05, 0.05 if resting else 0.3, 1e9), "width": (0.03, 0.12, 1.2), "height": (0.03, 0.15, 1.2)}
-        names = self.NAMES if sizes else [n for n in self.NAMES if n not in {"size", "width", "height"}]
+        names = self.NAMES if self.sizes else [n for n in self.NAMES if n not in {"size", "width", "height"}]
+        self.rows = rows
         super().__init__(obj.name, group, names, [rows[n][0] for n in names], [-rows[n][2] for n in names], [rows[n][2] for n in names],
                          [rows[n][1] for n in names])
         self.rebase()
@@ -304,10 +306,14 @@ class Pose(Block):
         return max(range(3), key=lambda i: abs(up[i]))
 
     def set(self, u):
-        obj, v = self.object, dict(zip(self.names, u))
+        obj, v = self.object, dict.fromkeys(self.NAMES, 0.0)
+        self.last = list(u)
+        v.update(zip(self.names, u))
+        for name, value in self.common.items():
+            v[name] += value
         turn = Euler((v["lean_x"], v["lean_y"], v["turn"])).to_quaternion()
         rotation = (self.up @ turn @ self.up.inverted()) @ self.rotation
-        if self.sizes:
+        if self.sizes or self.common:
             grow = [v["size"]] * 3
             grow[self.across] += v["height"]
             flat = [i for i in range(3) if i != self.across]
@@ -321,7 +327,52 @@ class Pose(Block):
     def channels(self):
         obj = self.object
         return ([(obj, "location", 3), (obj, _rotation_path(obj), len(_read(obj, _rotation_path(obj))))]
-                + ([(obj, "scale", 3)] if self.sizes else []))
+                + ([(obj, "scale", 3)] if self.sizes or self.common else []))
+
+
+class Shared(Block):
+    """Numbers that several objects have in common. Six marbles of one size are one size to find, not six."""
+
+    def __init__(self, label, poses, names, alone=False):
+        self.poses, self.alone = poses, alone  # alone: the pose has no block of its own
+        rows = poses[0].rows
+        super().__init__(label, "objects", names, [rows[n][0] for n in names], [-rows[n][2] for n in names], [rows[n][2] for n in names],
+                         [0.5 * poses[0].size if n == "z" else rows[n][1] for n in names])
+        for pose in poses:
+            pose.common = dict.fromkeys(names, 0.0)
+
+    def set(self, u):
+        for pose in self.poses:
+            pose.common = dict(zip(self.names, u))
+            pose.set(pose.last or [0.0] * len(pose.names))
+
+    def channels(self):
+        return [row for pose in self.poses for row in pose.channels()] if self.alone else []
+
+
+def _alike(objects):
+    """Groups of objects built from the same shape at the same size and height, such as chess pieces, wheels or chairs."""
+    groups = {}
+    for obj in objects:
+        if obj.type != "MESH" or obj.children:
+            continue
+        size = max(max(obj.dimensions), 1e-6)
+        key = (len(obj.data.vertices), len(obj.data.polygons), *(round(math.log(max(d, 1e-6)) * 50) for d in sorted(obj.dimensions)), round(min(c.z for c in _bounds(obj)) / size * 20))
+        groups.setdefault(key, []).append(obj)
+    return [g for g in groups.values() if len(g) > 1]
+
+
+def _anchor(scene, roots, solid):
+    """With no floor or backdrop in view, moving everything one way equals moving the camera the other way. Hold the biggest
+    thing still, so that only one of the two is searched."""
+    shown = [o for o in scene.objects if o.type in SHAPES and not o.hide_render and max(o.dimensions) > 0]
+    if len(roots) < 2 or any(o not in solid for o in shown):
+        return None
+    def volume(obj):
+        corners = _bounds(obj)
+        return math.prod(max(max(c[i] for c in corners) - min(c[i] for c in corners), 1e-6) for i in range(3))
+    ranked = sorted(roots, key=volume, reverse=True)
+    return ranked[0] if volume(ranked[0]) > 3 * volume(ranked[1]) else None
 
 
 def _rotation_path(obj):
@@ -656,13 +707,24 @@ def _still_blocks(scene, groups, keep, paths):
         blocks += _world_blocks(scene)
     if "objects" in groups:
         distance = (center - camera.matrix_world.translation).length
-        for obj in _roots(solid):
-            if obj.name in keep or obj.type in {"CAMERA", "LIGHT"}:
+        roots = [o for o in _roots(solid) if o.type not in {"CAMERA", "LIGHT"}]
+        twins = {o.name: i for i, g in enumerate(_alike([o for o in roots if o.name not in keep])) for o in g}
+        anchor = _anchor(scene, roots, solid) if any(isinstance(b, CameraPose) for b in blocks) else None
+        shared = {}
+        for obj in roots:
+            if obj.name in keep:
                 continue
             if _held(obj) or obj.rigid_body is not None and obj.rigid_body.type == "ACTIVE":
                 skipped.append(f"object '{obj.name}': a constraint or physics moves it")
                 continue
-            blocks.append(Pose(obj, distance, supports))
+            pose = Pose(obj, distance, supports, twin=obj.name in twins or obj == anchor)
+            if obj == anchor:
+                blocks.append(Shared(obj.name, [pose], ["width", "height"], alone=True))
+                continue
+            blocks.append(pose)
+            if obj.name in twins:
+                shared.setdefault(twins[obj.name], []).append(pose)
+        blocks += [Shared(f"{poses[0].name} and {len(poses) - 1} alike", poses, ["size", "z", "width", "height"]) for poses in shared.values() if len(poses) > 1]
     if "materials" in groups:
         seen = []
         for obj in scene.objects:
@@ -735,6 +797,8 @@ class Level:
         size = np.abs(change[:width * height * 3]).reshape(height, width, 3).sum(2)
         cells = np.zeros((GRID[1], GRID[0]))
         np.maximum.at(cells, (self.rows[:, None], self.columns[None]), size)
+        if cells.max() < 0.004 * self.weight:  # only noise, as when a ball turns on the spot
+            return np.zeros((GRID[1], GRID[0]), bool)
         marked = np.pad(cells > 0.06 * max(cells.max(), 1e-9), 1)
         return (marked[1:-1, 1:-1] | marked[:-2, 1:-1] | marked[2:, 1:-1] | marked[1:-1, :-2] | marked[1:-1, 2:])
 
@@ -821,6 +885,10 @@ class Search:
             if isinstance(block, Power):  # lamps vary a lot in strength and little in tint: a green floor is green paint, not a green lamp
                 even = np.full((3, 3), 1 / 3)
                 self.prior[at, at] = even / 2.5 ** 2 + (np.eye(3) - even) / block.tint ** 2
+            if isinstance(block, CameraPose) and block.zoom:  # nearer and wider looks nearly the same, so a guess is often far off along that line
+                far, zoom = at.start + 5, at.start + 6
+                self.prior[far, far] = self.prior[zoom, zoom] = 1 / 0.3 ** 2 + 0.25 / 0.9 ** 2
+                self.prior[far, zoom] = self.prior[zoom, far] = -1 / 0.3 ** 2 + 0.25 / 0.9 ** 2
         self.shown = [None] * len(blocks)
         self.log, self.prints = [], {}
 
@@ -1050,6 +1118,8 @@ class StillFit(Search):
         self.stage = "object places"
         yield from self.nudge_objects()
         yield from self.descend(camera + main + tone, *self.level(64, (4.0, 1.5), 8), turns=8)
+        self.stage = "perspective"
+        yield from self.try_perspectives(camera, main)
         yield from self.remember()
         self.stage = "light directions"
         yield from self.aim_lights()
@@ -1079,11 +1149,32 @@ class StillFit(Search):
         self.fast = self.scene.view_settings.view_transform in {"Standard", "Filmic"}
         yield from self.descend(everything, *self.level(160, (1.5, 0.6), 16), turns=12, tolerance=0.004, stiff=0.02)
         yield from self.remember()
+        self.stage = "edges and highlights"
+        yield from self.try_surfaces(200, (0.7,))
+        yield from self.descend(everything, *self.level(240, (1.0,), 16), turns=6, tolerance=0.004, stiff=0.02)
+        yield from self.remember()
         self.stage = "done"
 
-    def try_surfaces(self):
+    def try_perspectives(self, camera, main):
+        """From near with a wide lens or from afar with a long one: a slow valley to walk along, so start at several places."""
+        block = next((b for b in self.blocks if isinstance(b, CameraPose) and b.zoom), None)
+        if block is None:
+            return
+        at = self.at[self.blocks.index(block)].start
+        level, target = self.level(80, (3.0, 1.0), 8)
+        start, tries = self.x.copy(), []
+        for change in (0, -0.4, -0.8, 0.5):
+            self.x = start.copy()
+            self.x[at + 5:at + 7] += change
+            cost, _ = yield from self.descend(camera + main, level, target, turns=7)
+            tries.append((cost, self.x.copy()))
+            self.log.append(("perspective", change, _db(cost)))
+        self.x = min(tries, key=lambda row: row[0])[1]
+        self.show(self.x)
+
+    def try_surfaces(self, side=96, blurs=(1.0,)):
         """A highlight that is not there yet gives no slope to follow, so try shiny, dull and metal outright."""
-        level, target = self.level(96, (1.0,), 16)
+        level, target = self.level(side, blurs, 16)
         best = self.cost(self.look(self.x, level) - target)
         yield
         rough = {b.label: i for i, (b, n) in enumerate(zip(self.owner, self.names)) if n == "roughness"}
@@ -1381,10 +1472,36 @@ class MotionFit(Search):
         paths = [path for block in self.blocks for _, path, _ in block.state()]
         return [b if "rotation" in path and "bones" not in path else a for path, a, b in zip(paths, state, other)]
 
-    def settle(self, i, guesses, slopes):
+    def stirred(self, i):
+        """Which blocks may have moved: the reference changed where they stand since they were last looked at. Most things
+        in most frames rest, and what rests needs no search and must not jitter."""
+        from bpy_extras.object_utils import world_to_camera_view
+        np = self.np
+        width, height = self.rough.size
+        now, count, out = self.target(i)[0], width * height * 3, []
+        for n, block in enumerate(self.blocks):
+            if self.seen[n] is not None:
+                change = np.abs(now[-count:] - self.seen[n][-count:]).reshape(height, width, 3).max(2) / self.rough.weight > 0.012
+                if isinstance(block, Pose):
+                    spots = [world_to_camera_view(self.scene, self.scene.camera, c) for c in _bounds(block.object)]
+                    if min(s.z for s in spots) > 0:
+                        left, right = (int(f(s.x for s in spots) * width) for f in (min, max))
+                        bottom, top = (int(f(s.y for s in spots) * height) for f in (min, max))  # pictures start at the bottom row
+                        change = change[max(bottom, 0):max(top + 1, 0), max(left, 0):max(right + 1, 0)]
+                if not change.any():
+                    continue
+            out.append(n)
+        return out
+
+    def only(self, blocks, state, rest):
+        """`state` for these blocks and `rest` for all others."""
+        owners = [n for n, block in enumerate(self.blocks) for _ in block.state()]
+        return [a if n in blocks else b for n, a, b in zip(owners, state, rest)]
+
+    def settle(self, i, guesses, slopes, moving=None):
         """Find frame i, starting from the best of some guesses."""
         rough, sharp = self.target(i)
-        everything = self.pick()
+        everything = [k for n in moving for k in range(self.at[n].start, self.at[n].stop)] if moving is not None else self.pick()
         ranked = []
         for guess in guesses:
             self.pose(guess)
@@ -1395,7 +1512,7 @@ class MotionFit(Search):
         cost, slopes[1] = yield from self.descend(everything, self.sharp, sharp, turns=5, slopes=slopes[1], stiff=0.005)
         return cost
 
-    def search_wider(self, i, slopes):
+    def search_wider(self, i, slopes, moving=None):
         """The thing jumped further than its blur reaches, or only its shadow is in the right place. Look around it, along
         the light (which keeps the shadow) and along the line of sight (which keeps the outline)."""
         rough, sharp = self.target(i)
@@ -1404,7 +1521,9 @@ class MotionFit(Search):
         yield
         eye = self.scene.camera.matrix_world.translation.copy()
         lamps = [o for o in self.scene.objects if o.type == "LIGHT" and not o.hide_render]
-        for block, at in zip(self.blocks, self.at):
+        for n, (block, at) in enumerate(zip(self.blocks, self.at)):
+            if moving is not None and n not in moving:
+                continue
             if isinstance(block, BoneTurn):  # parents come first, and each starts from the best found so far
                 start = min(found, key=lambda row: row[0])[1]
                 for axis in range(3):
@@ -1442,7 +1561,7 @@ class MotionFit(Search):
         best = None
         for state in states:
             slopes[:] = [None, None]
-            cost = yield from self.settle(i, [state], slopes)
+            cost = yield from self.settle(i, [state], slopes, moving)
             if best is None or cost < best[0]:
                 best = (cost, self.raw(), list(slopes))
         self.pose(best[1])
@@ -1450,8 +1569,9 @@ class MotionFit(Search):
         return best[0]
 
     def run(self):
-        slopes = [None, None]
+        slopes, before = [None, None], None
         now = self.raw()
+        self.seen = [None] * len(self.blocks)
         count = len(self.pictures)
         for i, frame in enumerate(self.numbers):
             self.stage = f"frame {i + 1} of {count}"
@@ -1461,18 +1581,24 @@ class MotionFit(Search):
             if i > 1:
                 ahead = self.between(self.states[i - 2], last, 2)
                 guesses += [ahead, self.facing(ahead, self.states[0])]
-            cost = yield from self.settle(i, guesses, slopes)
+            moving = self.stirred(i)
+            if moving != before:
+                slopes, before = [None, None], moving
+            guesses = [self.only(moving, guess, last) for guess in guesses]
+            cost = yield from self.settle(i, guesses, slopes, moving)
             typical = sorted(c for c in self.costs if c is not None)
             if self.jumps and typical and cost > max(2 * typical[len(typical) // 2], 2e-5):
                 here = (cost, self.raw())
-                slopes = [None, None]
-                wider = yield from self.search_wider(i, slopes)
+                slopes, before, moving = [None, None], None, list(range(len(self.blocks)))  # something else may have come into view
+                wider = yield from self.search_wider(i, slopes, moving)
                 if wider > here[0]:
                     self.pose(here[1])
                     cost = here[0]
                 else:
                     cost = wider
             self.states[i], self.costs[i] = self.raw(), cost
+            for n in moving:
+                self.seen[n] = self.target(i)[0]
             self.targets.pop(i - 3, None)
         for _ in range(2):
             limit = max(2 * sorted(self.costs)[count // 2], 2e-5)
@@ -1720,10 +1846,10 @@ def handle_video_frames(params):
     try:
         editor = scene.sequence_editor_create()
         strips = editor.strips if hasattr(editor, "strips") else editor.sequences
-        strips.new_movie("clip", path, 1, 1)
         render = scene.render
         scale = min(1.0, float(params.get("max_side", 960)) / max(size))
         render.resolution_x, render.resolution_y, render.resolution_percentage = (max(round(size[0] * scale), 4), max(round(size[1] * scale), 4), 100)
+        strips.new_movie("clip", path, 1, 1, fit_method="FIT")  # fits to the size set above; otherwise a large video is cut off, not shrunk
         scene.view_settings.view_transform = "Standard"
         if hasattr(render.image_settings, "media_type"):
             render.image_settings.media_type = "IMAGE"
