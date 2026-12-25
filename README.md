@@ -58,6 +58,20 @@ Guided execution deliberately rejects guessed aliases. For example, `blender_cre
 
 Unknown keys return a distinct `CAPABILITY_NOT_FOUND` error and instruct the agent to search again. Raw model strings are never sent directly to the Blender socket.
 
+## Copying a picture or an animation
+
+The model blocks in the shapes by eye. Code then finds the numbers, inside Blender, with no model tokens:
+
+```text
+execute_capability("workflow.reference_attach", {"path": "/refs/shot.png"})
+  -> create the main shapes, lamps and a camera on roughly the right side
+  -> execute_capability("workflow.reference_fit", {"max_seconds": 120})        # camera, lamps, world, colours, places, view transform
+  -> look at the difference picture, add what is missing, fit again
+  -> execute_capability("workflow.reference_fit_motion", {"video": "/refs/shot.mp4", "animate": ["Ball", "camera"]})
+```
+
+Both workflows return scores before and after with a side-by-side picture, carry on with `resume`, and put everything back with `undo`. The search (`blender_addon/match_handlers.py`) is a damped Gauss-Newton over tiny renders that holds each number near the block-in in proportion to how far a rough guess usually is. It does not add shapes, textures or cloth, hair and smoke. `python scripts/fit_bench.py` measures it on random scenes.
+
 ## Canonical capability registry
 
 `server/capability_registry.py` is MCP-independent and unit-testable without Blender. A capability owns:

@@ -6,8 +6,11 @@ No MCP dependency is used here, so dispatch behavior is unit-testable.
 """
 from __future__ import annotations
 
+import base64
+import io
 import os
 import re
+from pathlib import Path
 from typing import Any, Callable, Dict
 
 from server.capability_registry import registry, Capability
@@ -20,6 +23,7 @@ from server.product_animation_tools import (
 from server.spatial_tools import _format_ascii_floor_plan, _load_dimensions_db, _resolve_alias, parse_placement_instruction
 from server.visual_quality import critique_visual_evidence
 from server.quality_loop import run_quality_loop
+from server import reference_fit
 
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_. -]{1,128}$")
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_./ -]{1,512}$")
@@ -94,6 +98,10 @@ WORKFLOW_DESCRIPTIONS = {
 }
 
 
+WORKFLOW_SCHEMAS.update(reference_fit.SCHEMAS)
+WORKFLOW_DESCRIPTIONS.update(reference_fit.DESCRIPTIONS)
+
+
 def _require_safe_name(value: str, field: str) -> str:
     value = str(value or "")
     if not _SAFE_NAME.fullmatch(value):
@@ -124,6 +132,18 @@ def _has_visual_evidence(obs: Any) -> bool:
 
 def _visual_observation(send_command: Callable[[str, dict], dict]) -> dict:
     return send_command("viewport_capture", {"base64": True})
+
+
+def _rendered(path: Any) -> dict | None:
+    """The picture a render just wrote. Showing the viewport instead would hide what the render got wrong."""
+    try:
+        data = Path(path).read_bytes()
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as picture:
+            width, height = picture.size
+    except (TypeError, OSError, ValueError):
+        return None  # a video or an EXR: look at the viewport
+    return {"filepath": str(path), "width": width, "height": height, "mode": "render", "base64": base64.b64encode(data).decode("ascii")}
 
 
 def _object_names(scene: Any) -> list[str]:
@@ -325,8 +345,12 @@ def execute_canonical(key: str, arguments: dict, send_command, *, observe_visual
             response["status"] = "postcondition_failed"
             response["error"] = "delete capability reported success but no object disappeared"
     if observe_visual and (cap.family in _VISUAL_FAMILIES or key.startswith("product.")):
-        observation = _visual_observation(send_command)
+        shot = result.get("last_file") if key == "scene.render" and isinstance(result, dict) else None
+        observation = _rendered(shot) or _visual_observation(send_command)
         response["visual_observation"] = observation
+        if "no visible geometry" in str(isinstance(observation, dict) and observation.get("error")):
+            # The step itself worked. An empty scene, before the first object is made, has no picture to check.
+            return response
         response["visual_check_required"] = True
         if _has_error(observation) or not _has_visual_evidence(observation):
             response["status"] = "postcondition_failed"
@@ -774,6 +798,8 @@ def execute_workflow(key: str, arguments: dict, send_command) -> dict:
             raise ValueError(errors[0].message)
         from server.scene_quality_adapter import inspect_saved_scene
         return {"workflow": key, **inspect_saved_scene(args)}
+    if key in reference_fit.SCHEMAS:
+        return reference_fit.execute(key, args, send_command)
     steps = []
 
     def run(step_key: str, step_args: dict, *, observe_visual: bool = True) -> bool:

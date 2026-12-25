@@ -69,13 +69,21 @@ EXEC_TIMEOUT = float(os.environ.get("OPENCLAW_EXEC_TIMEOUT", "3600"))
 
 
 def _addon_sha():
-    """Hash of the installed bridge file, so the server can tell a stale install from the repo copy."""
+    """Hash of the installed bridge and the modules beside it, so the server can tell a stale install from the repo copy."""
     import hashlib
-    try:
-        with open(__file__, "rb") as handle:
-            return hashlib.sha1(handle.read()).hexdigest()
-    except OSError:
-        return None
+    digest = hashlib.sha1()
+    for name in ADDON_FILES:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as handle:
+                digest.update(handle.read())
+        except OSError:
+            digest.update(f"missing {name}".encode())
+    return digest.hexdigest()
+
+
+# Every file the installers copy. The server hashes the same list; scripts/check_contract.py keeps the two installers in step.
+ADDON_FILES = ("openclaw_blender_bridge.py", "new_handlers_phase5.py", "quality_handlers.py", "match_handlers.py", "compositor_effects.py",
+               "product_compositor.py", "depsgraph_helpers.py", "human_activity.py")
 
 
 ADDON_SHA = _addon_sha()
@@ -593,6 +601,12 @@ def handle_render(params):
     original_path = scene.render.filepath
     original_percentage = scene.render.resolution_percentage
     original_samples = scene.cycles.samples if scene.render.engine == "CYCLES" else None
+    video = os.path.splitext(output_path)[1][1:].upper()
+    original_format = None
+    if render_type == "animation" and video in _VIDEO_FORMATS and not scene.render.is_movie_format:
+        image = scene.render.image_settings  # "clip.mp4" asks for one video, not for clip.mp40001.png and so on
+        original_format = image.file_format, getattr(image, "media_type", None)
+        _set_output_format(scene, video)
     try:
         if preview:
             scene.render.resolution_percentage = min(original_percentage, 25)
@@ -627,6 +641,10 @@ def handle_render(params):
             "samples": scene.cycles.samples if original_samples is not None else None,
         }
     finally:
+        if original_format:
+            if original_format[1]:
+                scene.render.image_settings.media_type = original_format[1]
+            scene.render.image_settings.file_format = original_format[0]
         if preview:
             scene.render.filepath = original_path
             scene.render.resolution_percentage = original_percentage
@@ -721,12 +739,66 @@ def handle_import_file(params):
     if not importer:
         return {"error": f"Unsupported format: {ext}. Supported: {list(importers.keys())}"}
 
-    before = set(o.name for o in bpy.data.objects)
+    placing = [key for key in ("location", "rotation", "longest_side") if params.get(key) is not None]
+    if placing and not params.get("name"):
+        return {"error": f"{', '.join(placing)} needs a name for the group of imported parts. Nothing was imported."}
+    if params.get("name") in bpy.data.objects:
+        return {"error": f"'{params['name']}' already exists. Nothing was imported."}
+    before, pictures = set(bpy.data.objects), set(bpy.data.images)
     importer()
-    after = set(o.name for o in bpy.data.objects)
-    new_objects = list(after - before)
+    new = [o for o in bpy.data.objects if o not in before]
+    answer = {"imported": filepath, "new_objects": sorted(o.name for o in new)}
+    missing = _find_textures(filepath, [i for i in bpy.data.images if i not in pictures])
+    if missing:
+        answer["missing_textures"] = missing
+        answer["warning"] = "These pictures were not found next to the file, so what uses them shows bright pink. Give it new materials, or import a copy that has its textures."
+    corners = [o.matrix_world @ Vector(c) for o in new if o.type in {"MESH", "CURVE", "SURFACE", "FONT", "META"} for c in o.bound_box]
+    if params.get("name") and new:
+        low, high = ([f(c[i] for c in corners) if corners else 0.0 for i in range(3)] for f in (min, max))
+        group = bpy.data.objects.new(params["name"], None)
+        bpy.context.scene.collection.objects.link(group)
+        group.location = ((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2])
+        bpy.context.view_layer.update()
+        for obj in new:
+            if obj.parent is None:
+                place = obj.matrix_world.copy()
+                obj.parent = group
+                obj.matrix_parent_inverse = group.matrix_world.inverted()
+                obj.matrix_world = place
+        if params.get("location") is not None:
+            group.location = params["location"]
+        if params.get("rotation") is not None:
+            group.rotation_euler = [math.radians(v) for v in params["rotation"]]
+        if params.get("longest_side"):
+            group.scale = [params["longest_side"] / max(max(h - l for l, h in zip(low, high)), 1e-9)] * 3
+        bpy.context.view_layer.update()
+        answer["group"] = group.name
+        corners = [o.matrix_world @ Vector(c) for o in new if o.type in {"MESH", "CURVE", "SURFACE", "FONT", "META"} for c in o.bound_box]
+    if corners:
+        answer["size"] = [round(max(c[i] for c in corners) - min(c[i] for c in corners), 4) for i in range(3)]
+    return answer
 
-    return {"imported": filepath, "new_objects": new_objects}
+
+def _find_textures(filepath, images):
+    """Kits keep one texture folder for many models, and copies of a model lose it. Look for lost pictures by name near
+    the file. Returns the names still missing."""
+    lost = [i for i in images if i.source == "FILE" and not i.packed_file and not os.path.isfile(bpy.path.abspath(i.filepath, library=i.library))]
+    if not lost:
+        return []
+    found, seen = {}, 0
+    for folder, _, names in os.walk(os.path.dirname(os.path.abspath(filepath))):
+        for name in names:
+            found.setdefault(name.lower(), os.path.join(folder, name))
+        seen += len(names)
+        if seen > 20000:
+            break
+    for image in lost[:]:
+        near = found.get(os.path.basename(image.filepath.replace("\\", "/")).lower())
+        if near:
+            image.filepath = near
+            image.reload()
+            lost.remove(image)
+    return sorted(os.path.basename(i.filepath) or i.name for i in lost)
 
 
 def handle_export_file(params):
@@ -2907,8 +2979,19 @@ def handle_force_field(params):
 
 def handle_procedural_material(params):
     """Create VFX-grade procedural materials — wood, marble, metal, glass, etc."""
+    params = {key: value for key, value in params.items() if value is not None}
+    for key in ("color", "color1", "color2", "emission_color"):
+        if key in params:
+            if len(params[key]) not in (3, 4):
+                raise ValueError(f"{key} needs 3 or 4 numbers, got {params[key]}")
+            params[key] = [*params[key], 1][:4]
     preset = params.get("preset", "marble").lower()
+    known = ("marble", "wood", "metal", "glass", "emissive", "concrete", "fabric", "volume_fog", "volume_fire")
+    if preset not in known:
+        raise ValueError(f"Unknown preset: {preset}. Available: {', '.join(known)}")
     obj_name = params.get("object_name")
+    if obj_name and not hasattr(getattr(bpy.data.objects.get(obj_name), "data", None), "materials"):
+        raise ValueError(f"'{obj_name}' is not an object that can hold a material")
     mat_name = params.get("name", f"Proc_{preset.title()}")
 
     mat = bpy.data.materials.new(name=mat_name)
@@ -2946,26 +3029,37 @@ def handle_procedural_material(params):
         principled.inputs["Specular IOR Level"].default_value = 0.5
 
     elif preset == "wood":
-        noise = nodes.new("ShaderNodeTexNoise")
-        noise.location = (-200, 100)
-        noise.inputs["Scale"].default_value = params.get("scale", 2.0)
-        noise.inputs["Detail"].default_value = 6
-        noise.inputs["Distortion"].default_value = 2
-        links.new(mapping.outputs["Vector"], noise.inputs["Vector"])
-        wave = nodes.new("ShaderNodeTexWave")
-        wave.location = (-200, -100)
-        wave.inputs["Scale"].default_value = 8
-        wave.wave_type = "RINGS"
-        links.new(mapping.outputs["Vector"], wave.inputs["Vector"])
+        # Grain runs along the longest side: wide growth bands, bent by slow noise, with fine fibres on top.
+        size = bpy.data.objects[obj_name].dimensions if obj_name else (1, 1, 1)
+        along, longest = max(range(3), key=lambda i: size[i]), max(max(size), 1e-6)
+        links.new(tex_coord.outputs["Object"], mapping.inputs["Vector"])
+        own = bpy.data.objects[obj_name].matrix_world.to_scale() if obj_name else (1, 1, 1)
+        mapping.inputs["Scale"].default_value = [abs(own[i]) / longest * (0.12 if i == along else 1) for i in range(3)]
+        scale = params.get("scale", 2.0)
+        bands = nodes.new("ShaderNodeTexWave")
+        bands.location = (-200, 100)
+        bands.bands_direction = "Y" if along != 1 else "X"
+        bands.inputs["Scale"].default_value = 2.2 * scale
+        bands.inputs["Distortion"].default_value = 9
+        bands.inputs["Detail"].default_value = 3
+        bands.inputs["Detail Scale"].default_value = 1.2
+        links.new(mapping.outputs["Vector"], bands.inputs["Vector"])
+        fibres = nodes.new("ShaderNodeTexNoise")
+        fibres.location = (-200, -200)
+        fibres.inputs["Scale"].default_value = 45 * scale
+        fibres.inputs["Detail"].default_value = 4
+        links.new(mapping.outputs["Vector"], fibres.inputs["Vector"])
         mix = nodes.new("ShaderNodeMix")
         mix.location = (0, 0)
-        mix.data_type = "RGBA"
-        links.new(noise.outputs["Fac"], mix.inputs["Factor"])
+        mix.inputs["Factor"].default_value = 0.45
+        links.new(bands.outputs["Fac"], mix.inputs["A"])
+        links.new(fibres.outputs["Fac"], mix.inputs["B"])
         ramp = nodes.new("ShaderNodeValToRGB")
         ramp.location = (100, -50)
+        ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[1].position = 0.15, 0.85
         ramp.color_ramp.elements[0].color = params.get("color1", [0.35, 0.18, 0.06, 1])
         ramp.color_ramp.elements[1].color = params.get("color2", [0.55, 0.3, 0.12, 1])
-        links.new(wave.outputs["Color"], ramp.inputs["Fac"])
+        links.new(mix.outputs["Result"], ramp.inputs["Fac"])
         links.new(ramp.outputs["Color"], principled.inputs["Base Color"])
         principled.inputs["Roughness"].default_value = 0.5
 
@@ -3003,8 +3097,8 @@ def handle_procedural_material(params):
         links.new(mapping.outputs["Vector"], noise1.inputs["Vector"])
         ramp = nodes.new("ShaderNodeValToRGB")
         ramp.location = (0, 100)
-        ramp.color_ramp.elements[0].color = [0.55, 0.53, 0.5, 1]
-        ramp.color_ramp.elements[1].color = [0.7, 0.68, 0.65, 1]
+        ramp.color_ramp.elements[0].color = params.get("color1", [0.55, 0.53, 0.5, 1])
+        ramp.color_ramp.elements[1].color = params.get("color2", [0.7, 0.68, 0.65, 1])
         links.new(noise1.outputs["Fac"], ramp.inputs["Fac"])
         links.new(ramp.outputs["Color"], principled.inputs["Base Color"])
         principled.inputs["Roughness"].default_value = 0.85
@@ -3060,14 +3154,12 @@ def handle_procedural_material(params):
         links.new(vol_absorb.outputs["Volume"], add_shader.inputs[1])
         links.new(add_shader.outputs["Shader"], output.inputs["Volume"])
 
-    else:
-        return {"error": f"Unknown preset: {preset}. Available: marble, wood, metal, glass, emissive, concrete, fabric, volume_fog, volume_fire"}
-
+    if "roughness" in params and not preset.startswith("volume"):
+        principled.inputs["Roughness"].default_value = params["roughness"]
     if obj_name:
-        obj = bpy.data.objects.get(obj_name)
-        if obj:
-            if obj.data and hasattr(obj.data, "materials"):
-                obj.data.materials.append(mat)
+        slots = bpy.data.objects[obj_name].data.materials
+        slots.clear()  # an extra slot at the end would show on no face
+        slots.append(mat)
 
     return {"material": mat.name, "preset": preset}
 
@@ -8487,6 +8579,16 @@ try:
     print(f"[OpenClaw] Loaded {len(QUALITY_HANDLERS)} quality handlers ({', '.join(sorted(QUALITY_HANDLERS))})")
 except Exception as _e:
     print(f"[OpenClaw] Quality handlers not loaded: {_e}")
+
+try:
+    try:
+        from .match_handlers import MATCH_HANDLERS  # type: ignore
+    except ImportError:
+        from match_handlers import MATCH_HANDLERS  # type: ignore
+    HANDLERS.update(MATCH_HANDLERS)
+    print(f"[OpenClaw] Loaded {len(MATCH_HANDLERS)} matching handlers ({', '.join(sorted(MATCH_HANDLERS))})")
+except Exception as _e:
+    print(f"[OpenClaw] Matching handlers not loaded: {_e}")
 
 # Human-activity recorder (MIT port from ahujasid/mcp-for-blender — see
 # human_activity.py header). Consent-gated, OFF by default. When loaded,

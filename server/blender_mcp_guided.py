@@ -6,6 +6,7 @@ implementations stay behind discovery and canonical execution.
 """
 from __future__ import annotations
 
+import ast
 import base64
 import hashlib
 import io
@@ -90,12 +91,25 @@ def _timeout_error(command: str, waited: float) -> dict:
             "code": "TIMEOUT", "outcome_uncertain": True, "busy": busy}
 
 
+def _addon_sha() -> str | None:
+    """The add-on hashes its files at start; do the same for this repository's copies, from the list in the bridge itself."""
+    if not _ADDON_FILE.is_file():
+        return None
+    listed = next(node.value for node in ast.parse(_ADDON_FILE.read_text(encoding="utf-8")).body
+                  if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "ADDON_FILES")
+    digest = hashlib.sha1()
+    for name in ast.literal_eval(listed):
+        path = _ADDON_FILE.with_name(name)
+        digest.update(path.read_bytes() if path.is_file() else f"missing {name}".encode())
+    return digest.hexdigest()
+
+
 def _addon_status() -> dict:
     """Compare the add-on running inside Blender with the one in this repository."""
     state = _ping()
     if state is None:
         return {"connected": False, "next": f"Open Blender with the OpenClaw Blender Bridge add-on on port {PORT}."}
-    expected = hashlib.sha1(_ADDON_FILE.read_bytes()).hexdigest() if _ADDON_FILE.is_file() else None
+    expected = _addon_sha()
     out = {"connected": True, "blender_version": state.get("blender_version"), "file": state.get("file"),
            "busy": state.get("busy"), "addon_current": bool(expected) and state.get("addon_sha") == expected}
     if not out["addon_current"]:

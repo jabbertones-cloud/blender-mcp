@@ -293,6 +293,17 @@ def glb_export_and_mesh_imports_work(lab):
 
 
 @check
+def an_import_keeps_its_textures_and_moves_as_one(lab):
+    model = str(lab.options.repo / "models" / "sedan.glb")
+    result = lab.mcp.run("io.import", filepath=model, name="Car", location=[2, 1, 0], rotation=[0, 0, 90], longest_side=4)
+    pink, low, high = lab.blender(lambda: (
+        [i.name for i in bpy.data.images if i.source == "FILE" and not i.packed_file and not os.path.isfile(bpy.path.abspath(i.filepath))],
+        *[[f((o.matrix_world @ __import__("mathutils").Vector(c))[k] for o in bpy.data.objects["Car"].children_recursive if o.type == "MESH" for c in o.bound_box) for k in range(3)] for f in (min, max)]))
+    expect(not pink and not (result["result"] or {}).get("missing_textures"), f"The car shows pink, {pink} not found: its textures are in a folder further down.")
+    expect(abs(high[0] - low[0] - 4) < 0.05 and abs(low[2]) < 0.05 and abs((low[1] + high[1]) / 2 - 1) < 0.1, f"The car reaches from {low} to {high}, not 4 m long on the ground at [2, 1].")
+
+
+@check
 def video_and_exr_output_work(lab):
     lab.blender(lambda: setattr(bpy.context.scene, "frame_end", 3))
     for name, extension in (("EXR", ".exr"), ("MP4", ".mp4")):
@@ -371,6 +382,303 @@ def a_still_video_does_not_pass_as_motion(lab):
 def stale_addon_is_reported(lab):
     status = lab.mcp.tool("router_get_status").get("blender") or {}
     expect(status.get("connected") and status.get("addon_current") is True, "The server cannot tell which add-on version Blender runs: compare addon_sha from ping.")
+
+
+@check
+def a_render_comes_back_as_its_own_picture(lab):
+    result = lab.mcp.run("scene.render", output_path=lab.path("own_look.png"))
+    seen = (result.get("visual_observation") or {}).get("filepath")
+    expect(seen == lab.path("own_look.png"), f"After a render the caller is shown {seen}: show the render, or what went wrong in it stays hidden.")
+
+
+@check
+def a_procedural_material_takes_plain_colours_and_shows(lab):
+    result = lab.mcp.run("material.procedural", object_name="Cube", preset="wood", name="Maple", color1=[0.55, 0.3, 0.12], color2=[0.4, 0.2, 0.08], roughness=0.4)
+    names, rough = lab.blender(lambda: ([m.name for m in bpy.data.objects["Cube"].data.materials], [n.inputs["Roughness"].default_value for n in bpy.data.materials["Maple"].node_tree.nodes if n.type == "BSDF_PRINCIPLED"][0]
+                                        if "Maple" in bpy.data.materials else None))
+    expect(names == ["Maple"] and abs((rough or 0) - 0.4) < 1e-4, f"The cube holds {names}, roughness {rough} ({result.get('error')}): replace the old material, since no face shows an extra one.")
+    refused = lab.mcp.run("material.procedural", object_name="Nobody", preset="wood", name="Stray")
+    expect(refused.get("status") == "failed" and not lab.blender(lambda: "Stray" in bpy.data.materials), "A material for an object that is not there must be refused before it is made.")
+
+
+# ── Matching a picture by measuring ─────────────────────────────────────────
+
+def hidden_scene():
+    """A cube on a floor with settings the MCP is not told."""
+    scene, cube, lamp = bpy.context.scene, bpy.data.objects["Cube"], bpy.data.objects["Light"]
+    bpy.ops.mesh.primitive_plane_add(size=30, location=(0, 0, -1))
+    bpy.context.object.name = "Floor"
+    for name, color in (("Cube", (0.7, 0.08, 0.05, 1)), ("Floor", (0.25, 0.3, 0.4, 1))):
+        material = bpy.data.materials.new(name)
+        material.use_nodes = True
+        bpy.data.objects[name].data.materials.clear()
+        bpy.data.objects[name].data.materials.append(material)
+        principled(name).inputs["Base Color"].default_value = color
+    cube.location, cube.rotation_euler.z, lamp.data.energy = (0.5, -0.4, 0), 0.5, 1500
+    scene.view_settings.view_transform = "Standard"
+    scene.cycles.samples, scene.render.resolution_x, scene.render.resolution_y = 32, 160, 90
+    scene.camera.data.lens = 45
+
+
+def rough_guess():
+    cube, lamp = bpy.data.objects["Cube"], bpy.data.objects["Light"]
+    cube.location, cube.rotation_euler.z, lamp.data.energy = (0, 0, 0), 0.1, 700
+    principled("Cube").inputs["Base Color"].default_value = (0.5, 0.3, 0.2, 1)
+    principled("Floor").inputs["Base Color"].default_value = (0.4, 0.4, 0.4, 1)
+    bpy.context.scene.view_settings.view_transform = "AgX"
+
+
+@check
+def one_light_changes_alone(lab):
+    lab.mcp.run("scene.light", action="create", name="Rim", type="area", energy=50, location=[3, 0, 2], target="Cube", size=2)
+    lab.mcp.run("scene.light", name="Light", energy=123, color=[1, 0.5, 0.2])
+    rim, key, aim = lab.blender(lambda: (bpy.data.objects["Rim"].data.energy, bpy.data.objects["Light"].data.energy,
+                                         (bpy.data.objects["Rim"].matrix_world.to_quaternion() @ __import__("mathutils").Vector((0, 0, -1)))[:]))
+    expect((rim, key) == (50, 123), f"Lights hold {rim} and {key} W, not 50 and 123: set only the named light in handle_light.")
+    expect(aim[0] < -0.7, f"The new light points {aim}, not at the cube: aim after moving.")
+    refused = lab.mcp.run("scene.light", action="create", name="Sun", type="sun", size=2)
+    expect("angle" in str(refused.get("error")) and not lab.blender(lambda: "Sun" in bpy.data.objects), "A sun has no size: refuse before creating anything, and name 'angle'.")
+
+
+@check
+def color_management_applies_or_refuses(lab):
+    lab.mcp.run("scene.color_management", view_transform="AgX", look="Punchy", exposure=1.5)
+    got = lab.blender(lambda: (bpy.context.scene.view_settings.view_transform, bpy.context.scene.view_settings.look, bpy.context.scene.view_settings.exposure))
+    expect(got[0] == "AgX" and "Punchy" in got[1] and got[2] == 1.5, f"Colour management is {got}: set the look by its short name too.")
+    refused = lab.mcp.run("scene.color_management", view_transform="Agx2")
+    after = lab.blender(lambda: (bpy.context.scene.view_settings.view_transform, bpy.context.scene.view_settings.look, bpy.context.scene.view_settings.exposure))
+    expect("Standard" in str(refused.get("error")) and after == got, f"A wrong name must change nothing and list the right ones: {refused.get('error')}, now {after}.")
+
+
+@check
+def an_empty_scene_can_be_set_up(lab):
+    lab.mcp.run("scene.delete_object", names=[o["name"] for o in lab.mcp.run("scene.info")["result"]["objects"]])
+    for key, args in (("scene.render_settings", {"engine": "cycles", "samples": 16}), ("scene.world", {"color": [0, 0, 0], "strength": 0})):
+        result = lab.mcp.run(key, **args)
+        expect(result.get("status") == "ok", f"{key} in an empty scene says '{result.get('error')}': the setting was made, so there is nothing to report as failed.")
+
+
+@check
+def a_fit_finds_hidden_numbers_and_undoes(lab):
+    path = lab.path("hidden.png")
+    lab.blender(hidden_scene)
+    lab.mcp.run("scene.render", output_path=path)
+    lab.blender(rough_guess)
+
+    def state():
+        cube = bpy.data.objects["Cube"]
+        return [round(v, 4) for v in (*cube.location, *cube.scale, bpy.data.objects["Light"].data.energy, *bpy.context.scene.camera.location,
+                                      *principled("Cube").inputs["Base Color"].default_value[:3], bpy.context.scene.cycles.samples, bpy.context.scene.render.resolution_x)]
+    start = lab.blender(state)
+    lab.mcp.run("workflow.reference_attach", path=path)
+    result = lab.mcp.run("workflow.reference_fit", max_seconds=20)
+    before, after = (result.get("before") or {}).get("psnr", 0), (result.get("after") or {}).get("psnr", 0)
+    expect(after > 27 and after > before + 6, f"The fit went from {before} to {after} dB ({result.get('error')}). Run scripts/fit_bench.py to see whether every scene got worse.")
+    expect(len(lab.mcp.last_images) == 1, "The fit returned no side-by-side picture.")
+    if not result.get("finished"):
+        again = lab.mcp.run("workflow.reference_fit", resume=True, max_seconds=10)
+        expect((again.get("after") or {}).get("psnr", 0) > after - 0.5, f"Carrying on made it worse: {after} to {again.get('after')} ({again.get('error')}).")
+    fitted = lab.blender(state)
+    expect(fitted[-2:] == start[-2:], f"The fit left its own samples or resolution behind: {fitted[-2:]}.")
+    lab.mcp.run("workflow.reference_fit", undo=True)
+    expect(lab.blender(state) == start, "Undo does not put back what the fit changed: keep every channel in _before.")
+
+
+@check
+def matching_pieces_stay_matching(lab):
+    def pieces():
+        """A board with three equal balls on black: nothing but the camera says where it stands."""
+        scene, cube = bpy.context.scene, bpy.data.objects["Cube"]
+        cube.scale = (1.5, 1.5, 0.3)
+        for i, spot in enumerate(((-0.8, 0.5), (0.7, 0.8), (0.3, -0.7))):
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=0.3, location=(*spot, 0.6))
+            bpy.context.object.name = f"Ball{i}"
+        scene.cycles.samples, scene.render.resolution_x, scene.render.resolution_y = 16, 160, 90
+        scene.world.color = (0, 0, 0)
+    lab.blender(pieces)
+    lab.mcp.run("scene.render", output_path=lab.path("pieces.png"))
+
+    def guess():
+        for i in range(3):
+            ball = bpy.data.objects[f"Ball{i}"]
+            ball.scale, ball.location.x = (0.8,) * 3, ball.location.x + 0.08 * (i - 1)
+    lab.blender(guess)
+    result = lab.mcp.run("workflow.reference_fit", reference=lab.path("pieces.png"), what=["camera", "objects"], max_seconds=12)
+    sizes, board = lab.blender(lambda: ([[round(v, 4) for v in bpy.data.objects[f"Ball{i}"].scale] for i in range(3)], bpy.data.objects["Cube"].location[:]))
+    expect(sizes[0] == sizes[1] == sizes[2] and sizes[0][0] > 0.85, f"Three equal balls now measure {sizes} ({result.get('error')}): fit one size for pieces of one kind.")
+    expect(max(abs(v) for v in board[:2]) < 1e-4, f"The board moved to {board}. With no floor in view, that is the camera's to explain.")
+
+
+@check
+def a_fit_keeps_a_good_layout_when_something_is_missing(lab):
+    def street():
+        """Nine blocks, and a dark wall with a caption that only the reference has."""
+        hidden_scene()
+        for i in range(8):
+            bpy.ops.mesh.primitive_cube_add(size=0.7, location=(-3 + i * 0.9, 1.5 + (i % 3), -0.65), rotation=(0, 0, i))
+            bpy.context.object.name = f"Block{i}"
+            bpy.context.object.data.materials.append(bpy.data.materials["Cube"])
+        bpy.ops.mesh.primitive_cube_add(size=1, location=(-2, 9, 1), scale=(9, 0.2, 5))
+        bpy.context.object.name = "Wall"
+
+    def caption(path):
+        picture = bpy.data.images.load(path)
+        width, height = picture.size
+        pixels = list(picture.pixels)
+        pixels[:width * (height // 8) * 4] = [1.0] * (width * (height // 8) * 4)
+        picture.pixels = pixels
+        picture.save()
+
+    def places():
+        return {o.name: o.matrix_world.translation[:] for o in bpy.data.objects if o.type == "MESH"}
+    lab.blender(street)
+    lab.mcp.run("scene.render", output_path=lab.path("street.png"))
+    lab.blender(lambda: (caption(lab.path("street.png")), bpy.data.objects.remove(bpy.data.objects["Wall"])))
+    before = lab.blender(places)
+    result = lab.mcp.run("workflow.reference_fit", reference=lab.path("street.png"), what=["camera", "objects"], ignore=[[0, 0.87, 1, 1]], max_seconds=20)
+    after = lab.blender(places)
+    lost = {n: round(sum((a - b) ** 2 for a, b in zip(after[n], before[n])) ** 0.5, 2) for n in before if n != "Floor"}
+    expect(result.get("status") == "ok" and max(lost.values()) < 0.25, f"Everything stood right, yet the fit moved things by {lost} ({result.get('error')}) to make up for a wall and a caption the scene lacks.")
+
+
+@check
+def a_fit_refuses_what_it_cannot_do(lab):
+    missing = lab.mcp.run("workflow.reference_fit", reference="/nowhere.png")
+    lab.mcp.run("scene.render", output_path=lab.path("own.png"))
+    unknown = lab.mcp.run("workflow.reference_fit", reference=lab.path("own.png"), keep=["Nobody"])
+    motion = lab.mcp.run("workflow.reference_fit_motion", frames=[lab.path("own.png")] * 2, animate=["Nobody"])
+    for result, word in ((missing, "not found"), (unknown, "Nobody"), (motion, "Nobody")):
+        expect(result.get("status") == "failed" and word in str(result.get("error")), f"Expected a refusal that says '{word}', got {result.get('error')}.")
+
+
+@check
+def a_motion_fit_refuses_another_scene(lab):
+    lab.blender(hidden_scene)
+    lab.mcp.run("scene.render", output_path=lab.path("start.png"))
+    lab.blender(lambda: (setattr(bpy.data.objects["Light"].data, "energy", 1), setattr(bpy.context.scene.world, "color", (0, 0, 0)), bpy.context.scene.world.node_tree.nodes["Background"].inputs[1].__setattr__("default_value", 0)))
+    spot = lab.blender(lambda: bpy.data.objects["Cube"].location[:])
+    result = lab.mcp.run("workflow.reference_fit_motion", frames=[lab.path("start.png")] * 2, animate=["Cube"], max_seconds=5)
+    expect("first reference frame" in str(result.get("error")) and lab.blender(lambda: bpy.data.objects["Cube"].location[:]) == spot,
+           f"The first frame looks nothing like the scene, yet the answer is '{result.get('error')}': say so before searching.")
+
+
+def follow_to_the_end(lab, tries=4, **args):
+    """A busy computer may need more than one slice of time, so carry on as a caller would."""
+    result = lab.mcp.run("workflow.reference_fit_motion", max_seconds=40, **args)
+    while tries and not result.get("finished") and not result.get("error"):
+        before, tries = result["matched_frames"], tries - 1
+        result = lab.mcp.run("workflow.reference_fit_motion", resume=True, max_seconds=40)
+        expect(result.get("matched_frames", 0) >= before, f"Carrying on lost frames: {before} matched, then {result.get('matched_frames')} ({result.get('error')}).")
+    return result
+
+
+@check
+def a_motion_fit_follows_and_undoes(lab):
+    lab.blender(hidden_scene)
+
+    def rest():
+        bpy.context.scene.frame_end = 6
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.4, location=(-2.6, 2.5, -0.6))
+        bpy.context.object.name = "Resting"
+    lab.blender(rest)
+    path = [[-1.5, 0, 0], [-0.9, 0, 0.7], [-0.3, 0, 1.0], [0.3, 0.1, 1.0], [0.9, 0.2, 0.7], [1.5, 0.3, 0]]
+    for frame, spot in enumerate(path, 1):
+        lab.mcp.run("animation.keyframe", object_name="Cube", frame=frame, property="location", value=spot)
+    lab.mcp.run("scene.render", type="animation", output_path=lab.path("hop_"))
+    lab.mcp.run("animation.clear", object_name="Cube")
+    lab.blender(lambda: setattr(bpy.data.objects["Cube"], "location", path[0]))
+    result = follow_to_the_end(lab, frames=[lab.path(f"hop_{f:04d}.png") for f in range(1, 7)], animate=["Cube", "Resting"])
+    got = lab.blender(lambda: track("Cube", range(1, 7)))
+    miss = max(sum((a - b) ** 2 for a, b in zip(p, q)) ** 0.5 for p, q in zip(got, path))
+    expect(miss < 0.25, f"The cube is up to {miss:.2f} m from the reference path ({result.get('error')}): {got}.")
+    expect((result.get("movement_followed") or {}).get("mean", 0) > 0.9, f"The cube follows, but movement_followed says {result.get('movement_followed')}.")
+    rested = lab.blender(lambda: track("Resting", range(1, 7)))
+    expect(all(spot == rested[0] for spot in rested), f"The ball at rest wanders: {rested}. Search only what the reference changes.")
+    lab.mcp.run("workflow.reference_fit_motion", undo=True)
+    still = lab.blender(lambda: track("Cube", (1, 3, 6)))
+    expect(still == [path[0]] * 3, f"After undo the cube still moves or sits elsewhere: {still}.")
+
+
+@check
+def a_rig_moves_with_the_fit_and_its_bones_follow(lab):
+    def rig():
+        """Two blocks on two bones. A character is the same thing with more of them."""
+        hidden_scene()
+        bpy.data.objects.remove(bpy.data.objects["Cube"])
+        data = bpy.data.armatures.new("Rig")
+        holder = bpy.data.objects.new("Rig", data)
+        bpy.context.collection.objects.link(holder)
+        bpy.context.view_layer.objects.active = holder
+        bpy.ops.object.mode_set(mode="EDIT")
+        for i in range(2):
+            bone = data.edit_bones.new(f"Bone{i}")
+            bone.head, bone.tail, bone.parent = (0, 0, -1 + 1.4 * i), (0, 0, 0.4 + 1.4 * i), data.edit_bones.get("Bone0") if i else None
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for i, color in enumerate(((0.8, 0.2, 0.05, 1), (0.05, 0.3, 0.8, 1))):
+            bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, -0.3 + 1.4 * i))
+            block = bpy.context.object
+            block.name, block.scale = f"Part{i}", (0.6, 0.4, 1.3)
+            made = bpy.data.materials.new(block.name)
+            made.use_nodes = True
+            block.data.materials.append(made)
+            principled(block.name).inputs["Base Color"].default_value = color
+            bpy.context.view_layer.update()
+            place = block.matrix_world.copy()
+            block.parent, block.parent_type, block.parent_bone = holder, "BONE", f"Bone{i}"
+            bpy.context.view_layer.update()
+            block.matrix_world = place
+        for bone in holder.pose.bones:
+            bone.rotation_mode = "XYZ"
+
+    def tip():
+        return [round(v, 3) for v in bpy.data.objects["Part1"].matrix_world.translation]
+    lab.blender(rig)
+    truth, files = [], []
+    for i, (low, high) in enumerate(((0, 0), (0.25, 0.3), (0.5, 0.6))):
+        def bend():
+            for name, angle in (("Bone0", low), ("Bone1", high)):
+                bpy.data.objects["Rig"].pose.bones[name].rotation_euler.z = angle
+            bpy.context.view_layer.update()
+        lab.blender(bend)
+        files.append(lab.path(f"bend_{i}.png"))
+        lab.mcp.run("scene.render", output_path=files[-1])
+        truth.append(lab.blender(tip))
+
+    def shift():
+        for bone in bpy.data.objects["Rig"].pose.bones:
+            bone.rotation_euler = (0, 0, 0)
+        bpy.data.objects["Rig"].location.x += 0.3
+    lab.blender(shift)
+    lab.mcp.run("workflow.reference_fit", reference=files[0], what=["objects"], max_seconds=15)
+    back = lab.blender(lambda: bpy.data.objects["Rig"].location.x)
+    expect(abs(back) < 0.06, f"The rig stands {back:.2f} m from where the picture has it: fit what a shape hangs on, not only free shapes.")
+    result = follow_to_the_end(lab, frames=files, animate=["Rig:Bone0", "Rig:Bone1"])
+    lab.blender(lambda: bpy.context.scene.frame_set(3))
+    end = lab.blender(tip)
+    miss = sum((a - b) ** 2 for a, b in zip(end, truth[-1])) ** 0.5
+    expect(miss < 0.25, f"The upper part ends {miss:.2f} m from the reference ({result.get('error')}, followed {result.get('movement_followed')}).")
+
+
+@check
+def video_frames_come_out_in_order(lab):
+    lab.blender(lambda: setattr(bpy.context.scene, "frame_end", 5))
+    for frame, x in ((1, -3), (5, 3)):
+        lab.mcp.run("animation.keyframe", object_name="Cube", frame=frame, property="location", value=[x, 0, 0])
+    lab.mcp.run("scene.render_settings", resolution_x=1280, resolution_y=720, samples=1)
+    lab.mcp.run("scene.render", type="animation", output_path=lab.path("clip.mp4"))
+    made = sorted(p.name for p in lab.folder.glob("clip*"))
+    expect(made == ["clip.mp4"], f"An animation to clip.mp4 wrote {made[:3]}: the name asks for one video.")
+    lab.blender(lambda: bpy.context.scene.frame_set(1))
+    lab.mcp.run("scene.render", output_path=lab.path("whole.png"))
+    result = lab.mcp.run("workflow.reference_frames", video=lab.path("clip.mp4"))
+    frames = result.get("frames") or []
+    expect(len(frames) == 5 and len({Path(f).read_bytes() for f in frames}) == 5, f"5 moving frames came out as {len(frames)} files, {len({Path(f).read_bytes() for f in frames})} different ({result.get('error')}).")
+    lab.mcp.run("workflow.reference_attach", path=lab.path("whole.png"))
+    score = lab.mcp.run("workflow.reference_score", render_path=frames[0])
+    psnr = (score.get("metrics") or score).get("psnr", 0)
+    expect(psnr > 25, f"A frame of a large video is {psnr} dB from the same frame rendered as a picture: shrink the video to the frame, do not cut it off.")
+    result = lab.mcp.run("workflow.reference_frames", video=lab.path("clip.mp4"))
+    expect(lab.blender(lambda: len(bpy.data.scenes)) == 1 and len(lab.mcp.last_images) == 1, "Cutting a video left its helper scene behind, or showed no strip.")
 
 
 def main() -> int:

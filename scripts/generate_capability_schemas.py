@@ -73,7 +73,13 @@ def build_schemas() -> dict[str, dict[str, Any]]:
         "io.import": {
             "type": "object",
             "required": ["filepath"],
-            "properties": {"filepath": {"type": "string", "minLength": 1}},
+            "properties": {
+                "filepath": {"type": "string", "minLength": 1},
+                "name": {"type": "string", "minLength": 1, "description": "Put all imported parts under one empty with this name, so they move, turn and scale as one."},
+                "location": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Where the middle of its underside goes. Needs name."},
+                "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "XYZ in degrees. Needs name."},
+                "longest_side": {"type": "number", "exclusiveMinimum": 0, "description": "Scale it so that its longest side has this length. Needs name."},
+            },
             "additionalProperties": False,
         },
         "io.export": _model_schema(main.ExportInput),
@@ -159,6 +165,39 @@ def build_schemas() -> dict[str, dict[str, Any]]:
             "additionalProperties": False,
         },
         "scene.diagnostics": dict(NO_ARGS),
+        "scene.health": dict(NO_ARGS),
+        "scene.human_activity": dict(NO_ARGS),
+        "scene.light": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "create", "set"], "default": "set"},
+                "name": {"type": "string", "minLength": 1, "description": "Which light. Needed for set."},
+                "type": {"type": "string", "enum": ["point", "sun", "spot", "area"]},
+                "energy": {"type": "number", "minimum": 0, "description": "Watts, or for a sun W/m2 (3 is a bright day)."},
+                "color": {"type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 3, "maxItems": 3, "description": "Linear RGB."},
+                "location": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Degrees."},
+                "target": {"description": "Object name or [x, y, z] to point at, after any move."},
+                "size": {"type": "number", "minimum": 0, "description": "Size of the lamp in metres; larger gives softer shadows. Point, spot, area."},
+                "size_y": {"type": "number", "minimum": 0, "description": "Second side of a rectangular area light."},
+                "angle": {"type": "number", "minimum": 0, "maximum": 180, "description": "Sun only: apparent size in degrees; larger gives softer shadows."},
+                "spot_size": {"type": "number", "minimum": 1, "maximum": 180, "description": "Cone in degrees."},
+                "spot_blend": {"type": "number", "minimum": 0, "maximum": 1},
+                "hidden": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+        "scene.color_management": {
+            "type": "object",
+            "properties": {
+                "view_transform": {"type": "string", "description": "Standard, AgX, Filmic, Khronos PBR Neutral, Raw, and others Blender lists. Most screenshots and web pictures fit Standard."},
+                "look": {"type": "string", "description": "Contrast look of the view transform, e.g. Medium High Contrast, or None."},
+                "exposure": {"type": "number", "minimum": -32, "maximum": 32, "description": "Stops."},
+                "gamma": {"type": "number", "minimum": 0, "maximum": 5},
+                "display_device": {"type": "string"},
+            },
+            "additionalProperties": False,
+        },
     }
 
     # Bridge-contract overlays: source models may document constraints only in prose.

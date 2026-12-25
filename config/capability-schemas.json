@@ -777,6 +777,34 @@
       "filepath": {
         "minLength": 1,
         "type": "string"
+      },
+      "location": {
+        "description": "Where the middle of its underside goes. Needs name.",
+        "items": {
+          "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
+      },
+      "longest_side": {
+        "description": "Scale it so that its longest side has this length. Needs name.",
+        "exclusiveMinimum": 0,
+        "type": "number"
+      },
+      "name": {
+        "description": "Put all imported parts under one empty with this name, so they move, turn and scale as one.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "rotation": {
+        "description": "XYZ in degrees. Needs name.",
+        "items": {
+          "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
       }
     },
     "required": [
@@ -3785,6 +3813,34 @@
     },
     "type": "object"
   },
+  "scene.color_management": {
+    "additionalProperties": false,
+    "properties": {
+      "display_device": {
+        "type": "string"
+      },
+      "exposure": {
+        "description": "Stops.",
+        "maximum": 32,
+        "minimum": -32,
+        "type": "number"
+      },
+      "gamma": {
+        "maximum": 5,
+        "minimum": 0,
+        "type": "number"
+      },
+      "look": {
+        "description": "Contrast look of the view transform, e.g. Medium High Contrast, or None.",
+        "type": "string"
+      },
+      "view_transform": {
+        "description": "Standard, AgX, Filmic, Khronos PBR Neutral, Raw, and others Blender lists. Most screenshots and web pictures fit Standard.",
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
   "scene.context": {
     "additionalProperties": false,
     "properties": {},
@@ -4043,6 +4099,100 @@
       },
       "object_name": {
         "minLength": 1,
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "scene.light": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "default": "set",
+        "enum": [
+          "list",
+          "create",
+          "set"
+        ],
+        "type": "string"
+      },
+      "angle": {
+        "description": "Sun only: apparent size in degrees; larger gives softer shadows.",
+        "maximum": 180,
+        "minimum": 0,
+        "type": "number"
+      },
+      "color": {
+        "description": "Linear RGB.",
+        "items": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
+      },
+      "energy": {
+        "description": "Watts, or for a sun W/m2 (3 is a bright day).",
+        "minimum": 0,
+        "type": "number"
+      },
+      "hidden": {
+        "type": "boolean"
+      },
+      "location": {
+        "items": {
+          "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
+      },
+      "name": {
+        "description": "Which light. Needed for set.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "rotation": {
+        "description": "Degrees.",
+        "items": {
+          "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
+      },
+      "size": {
+        "description": "Size of the lamp in metres; larger gives softer shadows. Point, spot, area.",
+        "minimum": 0,
+        "type": "number"
+      },
+      "size_y": {
+        "description": "Second side of a rectangular area light.",
+        "minimum": 0,
+        "type": "number"
+      },
+      "spot_blend": {
+        "maximum": 1,
+        "minimum": 0,
+        "type": "number"
+      },
+      "spot_size": {
+        "description": "Cone in degrees.",
+        "maximum": 180,
+        "minimum": 1,
+        "type": "number"
+      },
+      "target": {
+        "description": "Object name or [x, y, z] to point at, after any move."
+      },
+      "type": {
+        "enum": [
+          "point",
+          "sun",
+          "spot",
+          "area"
+        ],
         "type": "string"
       }
     },
