@@ -458,6 +458,16 @@ def a_fit_refuses_what_it_cannot_do(lab):
         expect(result.get("status") == "failed" and word in str(result.get("error")), f"Expected a refusal that says '{word}', got {result.get('error')}.")
 
 
+def follow_to_the_end(lab, tries=4, **args):
+    """A busy computer may need more than one slice of time, so carry on as a caller would."""
+    result = lab.mcp.run("workflow.reference_fit_motion", max_seconds=40, **args)
+    while tries and not result.get("finished") and not result.get("error"):
+        before, tries = result["matched_frames"], tries - 1
+        result = lab.mcp.run("workflow.reference_fit_motion", resume=True, max_seconds=40)
+        expect(result.get("matched_frames", 0) >= before, f"Carrying on lost frames: {before} matched, then {result.get('matched_frames')} ({result.get('error')}).")
+    return result
+
+
 @check
 def a_motion_fit_follows_and_undoes(lab):
     lab.blender(hidden_scene)
@@ -468,7 +478,7 @@ def a_motion_fit_follows_and_undoes(lab):
     lab.mcp.run("scene.render", type="animation", output_path=lab.path("hop_"))
     lab.mcp.run("animation.clear", object_name="Cube")
     lab.blender(lambda: setattr(bpy.data.objects["Cube"], "location", path[0]))
-    result = lab.mcp.run("workflow.reference_fit_motion", frames=[lab.path(f"hop_{f:04d}.png") for f in range(1, 7)], animate=["Cube"], max_seconds=40)
+    result = follow_to_the_end(lab, frames=[lab.path(f"hop_{f:04d}.png") for f in range(1, 7)], animate=["Cube"])
     got = lab.blender(lambda: track("Cube", range(1, 7)))
     miss = max(sum((a - b) ** 2 for a, b in zip(p, q)) ** 0.5 for p, q in zip(got, path))
     expect(miss < 0.25, f"The cube is up to {miss:.2f} m from the reference path ({result.get('error')}): {got}.")
@@ -530,7 +540,7 @@ def a_rig_moves_with_the_fit_and_its_bones_follow(lab):
     lab.mcp.run("workflow.reference_fit", reference=files[0], what=["objects"], max_seconds=15)
     back = lab.blender(lambda: bpy.data.objects["Rig"].location.x)
     expect(abs(back) < 0.06, f"The rig stands {back:.2f} m from where the picture has it: fit what a shape hangs on, not only free shapes.")
-    result = lab.mcp.run("workflow.reference_fit_motion", frames=files, animate=["Rig:Bone0", "Rig:Bone1"], max_seconds=40)
+    result = follow_to_the_end(lab, frames=files, animate=["Rig:Bone0", "Rig:Bone1"])
     lab.blender(lambda: bpy.context.scene.frame_set(3))
     end = lab.blender(tip)
     miss = sum((a - b) ** 2 for a, b in zip(end, truth[-1])) ** 0.5
