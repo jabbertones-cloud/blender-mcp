@@ -23,7 +23,11 @@ echo "  OpenClaw Blender MCP - Setup"
 echo "==========================================================="
 
 echo -e "\n${YELLOW}[1/4] Installing Python dependencies...${NC}"
-"$PYTHON_BIN" -m pip install -r "$SCRIPT_DIR/requirements.txt" 2>/dev/null || "$PYTHON_BIN" -m pip install --break-system-packages -r "$SCRIPT_DIR/requirements.txt"
+if ! "$PYTHON_BIN" -m pip --version &>/dev/null && command -v uv &>/dev/null; then
+    uv pip install --python "$PYTHON_BIN" -r "$SCRIPT_DIR/requirements.txt"  # environments made by uv have no pip
+else
+    "$PYTHON_BIN" -m pip install -r "$SCRIPT_DIR/requirements.txt" 2>/dev/null || "$PYTHON_BIN" -m pip install --break-system-packages -r "$SCRIPT_DIR/requirements.txt"
+fi
 
 echo -e "\n${YELLOW}[2/4] Locating Blender...${NC}"
 BLENDER_APP=""

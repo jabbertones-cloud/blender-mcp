@@ -168,7 +168,7 @@ python scripts/live_checks.py         # about a minute: calls the MCP in a real 
 ```
 
 `live_checks.py` needs Blender's `bpy` package, or run it inside Blender:
-`blender -b --python scripts/live_checks.py -- --server-python .venv/bin/python`.
+`blender -b --factory-startup --python scripts/live_checks.py -- --server-python .venv/bin/python`.
 When a check fails, its message says what to change. When you find a new fault, add the check that shows it before the fix.
 
 ## Evaluation status

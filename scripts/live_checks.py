@@ -5,7 +5,7 @@ There are no fixtures and no stand-ins: the guided server runs as its own proces
 Blender, and each result is read from bpy, not from what the tool said. Takes about a minute.
 
     python scripts/live_checks.py                     # with Blender's own `bpy` package installed
-    blender -b --python scripts/live_checks.py -- --server-python .venv/bin/python
+    blender -b --factory-startup --python scripts/live_checks.py -- --server-python .venv/bin/python
     ... --repo PATH          check another checkout
     ... --only NAME          run the checks whose name contains NAME
     ... --part 1 --parts 3   share the checks between three processes
@@ -258,18 +258,23 @@ def misspelled_arguments_are_refused(lab):
 
 @check
 def timeout_says_what_is_still_running(lab):
-    def slow():
+    def slow(samples):
         scene = bpy.context.scene
-        scene.cycles.samples, scene.cycles.use_adaptive_sampling = 500, False
+        scene.cycles.samples, scene.cycles.use_adaptive_sampling = samples, False
         scene.render.resolution_x, scene.render.resolution_y = 480, 270
-    lab.blender(slow)
-    hasty = Session(lab.options.server_python, lab.options.repo, lab.options.port, {"OPENCLAW_TIMEOUT": "1.5"})
-    try:
-        result = hasty.run("scene.render", output_path=lab.path("slow.png"))
-        hasty.run("scene.create_object", type="cube", name="Abandoned")  # queued behind the render, then given up on
-    finally:
-        hasty.close()
-    created = lab.blender(lambda: "Abandoned" in bpy.data.objects)
+    for samples in (500, 2000, 8000, 32000):  # a fast machine needs more work to still be rendering when the second caller gives up
+        lab.blender(lambda: slow(samples))
+        hasty = Session(lab.options.server_python, lab.options.repo, lab.options.port, {"OPENCLAW_TIMEOUT": "1.5"})
+        try:
+            result = hasty.run("scene.render", output_path=lab.path("slow.png"))
+            second = hasty.run("scene.create_object", type="cube", name="Abandoned")  # queued behind the render, then given up on
+        finally:
+            hasty.close()
+        created = lab.blender(lambda: "Abandoned" in bpy.data.objects)
+        if second.get("status") != "ok":
+            break
+        lab.reset()
+    expect(second.get("status") != "ok", "Blender finished every render before the second caller gave up, so this check proved nothing: raise the samples.")
     expect("still running" in str(result.get("error")), f"The timeout only says '{result.get('error')}': say what runs and not to resend.")
     expect(not created, "A command whose caller gave up ran anyway, so a retry does the work twice: drop it from the queue.")
 
