@@ -104,6 +104,7 @@ _KEY_OVERRIDES = {
     "blender_scene_operations": "scene.manage",
     "blender_scene_context": "scene.context", "blender_scene_inspect": "scene.inspect", "blender_mesh_inspect": "mesh.inspect",
     "blender_rna_search": "runtime.rna_search", "blender_rna_describe": "runtime.rna_describe",
+    "blender_light": "scene.light", "blender_color_management": "scene.color_management",
     "blender_scene_health": "scene.health", "blender_drain_human_activity": "scene.human_activity",
 }
 
@@ -135,6 +136,7 @@ _SPECIFIC_FAMILIES = {
     "object.duplicate": "mutate", "object.parent": "mutate", "scene.collections": "mutate", "model.curve": "create",
     "animation.shape_keys": "animation", "rig.weight_paint": "rigging", "physics.particles": "physics", "physics.force_field": "physics",
     "scene.text": "create", "render.compositor": "render", "image.manage": "material", "animation.clear": "animation", "scene.manage": "mutate",
+    "scene.light": "lighting", "scene.color_management": "render",
     "scene.health": "inspect", "scene.human_activity": "inspect",
 }
 

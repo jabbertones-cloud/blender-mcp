@@ -69,13 +69,21 @@ EXEC_TIMEOUT = float(os.environ.get("OPENCLAW_EXEC_TIMEOUT", "3600"))
 
 
 def _addon_sha():
-    """Hash of the installed bridge file, so the server can tell a stale install from the repo copy."""
+    """Hash of the installed bridge and the modules beside it, so the server can tell a stale install from the repo copy."""
     import hashlib
-    try:
-        with open(__file__, "rb") as handle:
-            return hashlib.sha1(handle.read()).hexdigest()
-    except OSError:
-        return None
+    digest = hashlib.sha1()
+    for name in ADDON_FILES:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as handle:
+                digest.update(handle.read())
+        except OSError:
+            digest.update(f"missing {name}".encode())
+    return digest.hexdigest()
+
+
+# Every file the installers copy. The server hashes the same list; scripts/check_contract.py keeps the two installers in step.
+ADDON_FILES = ("openclaw_blender_bridge.py", "new_handlers_phase5.py", "quality_handlers.py", "match_handlers.py", "compositor_effects.py",
+               "product_compositor.py", "depsgraph_helpers.py", "human_activity.py")
 
 
 ADDON_SHA = _addon_sha()
@@ -8487,6 +8495,16 @@ try:
     print(f"[OpenClaw] Loaded {len(QUALITY_HANDLERS)} quality handlers ({', '.join(sorted(QUALITY_HANDLERS))})")
 except Exception as _e:
     print(f"[OpenClaw] Quality handlers not loaded: {_e}")
+
+try:
+    try:
+        from .match_handlers import MATCH_HANDLERS  # type: ignore
+    except ImportError:
+        from match_handlers import MATCH_HANDLERS  # type: ignore
+    HANDLERS.update(MATCH_HANDLERS)
+    print(f"[OpenClaw] Loaded {len(MATCH_HANDLERS)} matching handlers ({', '.join(sorted(MATCH_HANDLERS))})")
+except Exception as _e:
+    print(f"[OpenClaw] Matching handlers not loaded: {_e}")
 
 # Human-activity recorder (MIT port from ahujasid/mcp-for-blender — see
 # human_activity.py header). Consent-gated, OFF by default. When loaded,

@@ -60,6 +60,26 @@ _RULES = (
         False,
     ),
     (
+        "workflow.reference_fit_motion", 157.0,
+        ["complete copy-an-animation intent"],
+        lambda t: any(x in t for x in ("copy the animation", "copy an animation", "copy this animation", "match the animation", "match the motion", "copy the motion", "fit motion", "fit the motion",
+                                       "recreate the animation", "recreate the video", "copy the video", "copy a video", "follow the video", "track the video")),
+        False,
+    ),
+    (
+        "workflow.reference_fit", 156.0,
+        ["complete copy-a-picture intent"],
+        lambda t: any(x in t for x in ("match the reference", "match a reference", "match the picture", "match the photo", "match the render", "match the image", "copy the render", "copy a render", "copy this render",
+                                       "copy the picture", "copy the image", "copy the photo", "fit the scene", "fit to reference", "reference fit", "numeric fit", "fit camera", "recreate the render", "recreate this image", "recreate the image", "make it look like the reference")),
+        False,
+    ),
+    (
+        "workflow.reference_frames", 150.5,
+        ["cut a video into frames"],
+        lambda t: any(x in t for x in ("video frames", "frames from video", "extract frames", "split the video", "video to frames")),
+        False,
+    ),
+    (
         "workflow.reference_score",
         151.0,
         ["complete reference score intent"],

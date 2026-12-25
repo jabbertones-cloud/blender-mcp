@@ -20,6 +20,7 @@ from server.product_animation_tools import (
 from server.spatial_tools import _format_ascii_floor_plan, _load_dimensions_db, _resolve_alias, parse_placement_instruction
 from server.visual_quality import critique_visual_evidence
 from server.quality_loop import run_quality_loop
+from server import reference_fit
 
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_. -]{1,128}$")
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_./ -]{1,512}$")
@@ -92,6 +93,10 @@ WORKFLOW_DESCRIPTIONS = {
     "workflow.viewport_multiview": "Look at the scene from several sides in one call: front, back, left, right, top, iso. Each view frames all visible geometry.",
     "workflow.sequence": "Run a bounded sequence of canonical capabilities with one Blender undo boundary and automatic rollback on failure.",
 }
+
+
+WORKFLOW_SCHEMAS.update(reference_fit.SCHEMAS)
+WORKFLOW_DESCRIPTIONS.update(reference_fit.DESCRIPTIONS)
 
 
 def _require_safe_name(value: str, field: str) -> str:
@@ -774,6 +779,8 @@ def execute_workflow(key: str, arguments: dict, send_command) -> dict:
             raise ValueError(errors[0].message)
         from server.scene_quality_adapter import inspect_saved_scene
         return {"workflow": key, **inspect_saved_scene(args)}
+    if key in reference_fit.SCHEMAS:
+        return reference_fit.execute(key, args, send_command)
     steps = []
 
     def run(step_key: str, step_args: dict, *, observe_visual: bool = True) -> bool:

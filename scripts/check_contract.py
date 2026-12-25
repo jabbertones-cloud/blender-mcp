@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from server.capability_registry import registry  # noqa: E402
 
-ADDON_FILES = ("openclaw_blender_bridge", "new_handlers_phase5", "quality_handlers", "human_activity")
+ADDON_FILES = ("openclaw_blender_bridge", "new_handlers_phase5", "quality_handlers", "match_handlers", "human_activity")
+INSTALLERS = ("setup.sh", "install_addon.sh")
 # Capabilities the server translates before the bridge sees them, and the functions that read their arguments.
 ADAPTERS = {
     "product.material": ["_material_arguments"],
@@ -101,8 +102,38 @@ def problems() -> list[str]:
     return out
 
 
+def installer_problems() -> list[str]:
+    """A module that an installer forgets is missing only on the user's machine, where its commands are then unknown."""
+    source = (ROOT / "blender_addon" / "openclaw_blender_bridge.py").read_text(encoding="utf-8")
+    listed = next(ast.literal_eval(node.value) for node in ast.parse(source).body
+                  if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "ADDON_FILES")
+    out = [f"{name}.py is loaded by the add-on but not in its ADDON_FILES list, so a stale copy goes unnoticed. Add it there."
+           for name in ADDON_FILES if f"{name}.py" not in listed]
+    for script in INSTALLERS:
+        text = (ROOT / script).read_text(encoding="utf-8")
+        out += [f"{script} does not copy blender_addon/{name}, so a fresh install lacks it. Add a cp line." for name in listed
+                if f'"$ADDON_SRC_DIR/{name}"' not in text]
+    return out
+
+
+def workflow_problems() -> list[str]:
+    """Arguments that a fitting workflow offers but no code reads."""
+    from server import reference_fit
+    path = ROOT / "server" / "reference_fit.py"
+    known = functions(path)
+    readers = {"workflow.reference_fit": "_still", "workflow.reference_fit_motion": "_motion", "workflow.reference_frames": "_frames"}
+    out = []
+    for key, name in readers.items():
+        used = reads(known[name], "args", known) | reads(known["execute"], "args", known)
+        used |= {node.value for node in ast.walk(known[name]) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+        ignored = sorted(set(reference_fit.SCHEMAS[key]["properties"]) - used)
+        if ignored:
+            out.append(f"{key}: offers {ignored} but {name}() never reads them. Use them or take them out of SCHEMAS.")
+    return out
+
+
 if __name__ == "__main__":
-    found = problems()
+    found = problems() + installer_problems() + workflow_problems()
     for line in found:
         print("FAIL", line)
     print(f"{len(found)} contract fault(s) in {len(registry.keys())} capabilities")

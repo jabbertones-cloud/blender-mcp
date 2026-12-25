@@ -107,6 +107,10 @@ def correct(metrics: dict) -> dict:
     if not {"brightness_ratio", "color_passed", "ssim_passed"} <= set(metrics):
         return {"next_key": "workflow.reference_score", "reason": "unmeasured",
                 "advice": "Pass the 'metrics' object that workflow.reference_score returned.", "metrics": metrics}
+    if metrics.get("psnr", 99) < 28 and not metrics.get("fitted"):
+        return {"next_key": "workflow.reference_fit", "reason": "numbers", "metrics": metrics,
+                "advice": "If every main shape is in the scene, let the search find the camera, lamps and colours instead of guessing them. "
+                          "If a shape is missing, add it first."}
     where = ", ".join(row["region"] for row in metrics.get("furthest_regions") or [])
     ratio = metrics["brightness_ratio"]
     if not 0.85 <= ratio <= 1.18:
