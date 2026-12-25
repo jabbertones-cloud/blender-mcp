@@ -1688,12 +1688,14 @@ def handle_video_frames(params):
         if hasattr(render.image_settings, "media_type"):
             render.image_settings.media_type = "IMAGE"
         render.image_settings.file_format, render.image_settings.color_mode = "PNG", "RGB"
+        # One still at a time ignores the frame of a scene that is not the open one, and gives the first picture every time.
+        scene.frame_start, scene.frame_step, scene.frame_end = first, every, first + (count - 1) * every
+        render.filepath = os.path.join(folder, "cut_")
+        bpy.ops.render.render(animation=True, scene=scene.name)
         files = []
         for i in range(count):
-            scene.frame_set(first + i * every)
-            render.filepath = os.path.join(folder, f"frame_{i + 1:04d}.png")
-            bpy.ops.render.render(write_still=True, scene=scene.name)
-            files.append(render.filepath)
+            files.append(os.path.join(folder, f"frame_{i + 1:04d}.png"))
+            os.replace(render.frame_path(frame=first + i * every), files[-1])
     finally:
         bpy.data.scenes.remove(scene)
     return {"frames": files, "fps": rate, "video_frames": length, "size": list(size), "every": every}
