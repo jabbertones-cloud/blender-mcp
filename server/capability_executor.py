@@ -6,8 +6,11 @@ No MCP dependency is used here, so dispatch behavior is unit-testable.
 """
 from __future__ import annotations
 
+import base64
+import io
 import os
 import re
+from pathlib import Path
 from typing import Any, Callable, Dict
 
 from server.capability_registry import registry, Capability
@@ -129,6 +132,18 @@ def _has_visual_evidence(obs: Any) -> bool:
 
 def _visual_observation(send_command: Callable[[str, dict], dict]) -> dict:
     return send_command("viewport_capture", {"base64": True})
+
+
+def _rendered(path: Any) -> dict | None:
+    """The picture a render just wrote. Showing the viewport instead would hide what the render got wrong."""
+    try:
+        data = Path(path).read_bytes()
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as picture:
+            width, height = picture.size
+    except (TypeError, OSError, ValueError):
+        return None  # a video or an EXR: look at the viewport
+    return {"filepath": str(path), "width": width, "height": height, "mode": "render", "base64": base64.b64encode(data).decode("ascii")}
 
 
 def _object_names(scene: Any) -> list[str]:
@@ -330,7 +345,8 @@ def execute_canonical(key: str, arguments: dict, send_command, *, observe_visual
             response["status"] = "postcondition_failed"
             response["error"] = "delete capability reported success but no object disappeared"
     if observe_visual and (cap.family in _VISUAL_FAMILIES or key.startswith("product.")):
-        observation = _visual_observation(send_command)
+        shot = result.get("last_file") if key == "scene.render" and isinstance(result, dict) else None
+        observation = _rendered(shot) or _visual_observation(send_command)
         response["visual_observation"] = observation
         if "no visible geometry" in str(isinstance(observation, dict) and observation.get("error")):
             # The step itself worked. An empty scene, before the first object is made, has no picture to check.

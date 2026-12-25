@@ -601,6 +601,12 @@ def handle_render(params):
     original_path = scene.render.filepath
     original_percentage = scene.render.resolution_percentage
     original_samples = scene.cycles.samples if scene.render.engine == "CYCLES" else None
+    video = os.path.splitext(output_path)[1][1:].upper()
+    original_format = None
+    if render_type == "animation" and video in _VIDEO_FORMATS and not scene.render.is_movie_format:
+        image = scene.render.image_settings  # "clip.mp4" asks for one video, not for clip.mp40001.png and so on
+        original_format = image.file_format, getattr(image, "media_type", None)
+        _set_output_format(scene, video)
     try:
         if preview:
             scene.render.resolution_percentage = min(original_percentage, 25)
@@ -635,6 +641,10 @@ def handle_render(params):
             "samples": scene.cycles.samples if original_samples is not None else None,
         }
     finally:
+        if original_format:
+            if original_format[1]:
+                scene.render.image_settings.media_type = original_format[1]
+            scene.render.image_settings.file_format = original_format[0]
         if preview:
             scene.render.filepath = original_path
             scene.render.resolution_percentage = original_percentage
