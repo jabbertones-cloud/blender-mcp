@@ -17,6 +17,8 @@ SCHEMAS = {
                  "description": "Which numbers may change. Default: all of them. 'color' is the view transform and look."},
         "keep": {"type": "array", "items": {"type": "string"}, "description": "Objects, lights or materials to leave exactly as they are."},
         "paths": {"type": "array", "items": {"type": "string"}, "description": "Extra numbers to fit, as Blender data paths, e.g. objects[\"Cube\"].modifiers[\"Bevel\"].width."},
+        "ignore": {"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 4, "maxItems": 4},
+                   "description": "Parts of the reference that are not in the scene, such as a caption bar or logo: [left, top, right, bottom] as fractions, e.g. [0, 0.94, 1, 1]."},
         "max_seconds": {"type": "number", "minimum": 5, "maximum": 1800, "default": 120},
         "resume": {"type": "boolean", "default": False, "description": "Carry on with the last fit, which ran out of time."},
         "undo": {"type": "boolean", "default": False, "description": "Put back every number the last fit changed."}},
@@ -29,6 +31,8 @@ SCHEMAS = {
         "frame_start": {"type": "integer", "default": 1, "description": "Scene frame that shows the first reference frame."},
         "frame_step": {"type": "integer", "minimum": 1, "default": 1, "description": "Scene frames from one reference frame to the next. For a video, every Nth frame is used."},
         "every_frame": {"type": "boolean", "default": False, "description": "Key every frame instead of only where a straight line would miss."},
+        "ignore": {"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 4, "maxItems": 4},
+                   "description": "Parts of the reference that are not in the scene, such as a caption bar or logo: [left, top, right, bottom] as fractions, e.g. [0, 0.94, 1, 1]."},
         "max_seconds": {"type": "number", "minimum": 5, "maximum": 3600, "default": 180},
         "resume": {"type": "boolean", "default": False, "description": "Carry on with the last motion fit, which ran out of time."},
         "undo": {"type": "boolean", "default": False, "description": "Put back the motion the scene had before."}},
@@ -73,6 +77,21 @@ def _picture(rows, labels) -> dict:
 def _open(path):
     from PIL import Image
     return Image.open(path).convert("RGB")
+
+
+def _clear(path, ignore):
+    """The picture with the ignored parts in plain grey, so that they score the same on both sides."""
+    if not ignore:
+        return path
+    picture = _open(path)
+    for left, top, right, bottom in ignore:
+        box = (round(left * picture.width), round(top * picture.height), round(right * picture.width), round(bottom * picture.height))
+        if box[2] > box[0] and box[3] > box[1]:
+            picture.paste((128, 128, 128), box)
+    file = tempfile.NamedTemporaryFile(prefix="openclaw_part_", suffix=".png", delete=False)
+    picture.save(file, "PNG")
+    file.close()
+    return file.name
 
 
 def _difference(reference, render):
@@ -132,27 +151,29 @@ def _still(args: dict, send_command) -> dict:
         if not reference:
             return {"status": "failed", "error": "No reference picture. Pass reference, or attach a still with workflow.reference_attach first."}
         reference = os.path.abspath(os.path.expanduser(reference))
-        started = send_command("fit_start", {"reference": reference, "what": args.get("what"), "keep": args.get("keep"), "paths": args.get("paths")})
+        started = send_command("fit_start", {"reference": reference, "ignore": args.get("ignore"), "what": args.get("what"), "keep": args.get("keep"), "paths": args.get("paths")})
         if _failed(started):
             return {"status": "failed", "error": started.get("error")}
-        before = reference_loop.score_render(reference, started["render"], tier=tier)
+        ignore = args.get("ignore") or []
+        before = reference_loop.score_render(_clear(reference, ignore), _clear(started["render"], ignore), tier=tier)
         if before.get("error"):
             return {"status": "failed", "error": before["error"]}
         _LAST.clear()
-        _LAST.update(kind="still", reference=reference, before=before)
+        _LAST.update(kind="still", reference=reference, before=before, ignore=ignore)
     searched = _search(send_command, float(args.get("max_seconds", 120)))
     if _failed(searched):
         return {"status": "failed", "error": searched.get("error")}
     finished = send_command("fit_finish", {})
     if _failed(finished):
         return {"status": "failed", "error": finished.get("error")}
-    after = reference_loop.score_render(reference, finished["render"], tier=tier)
+    seen, made = _clear(reference, _LAST["ignore"]), _clear(finished["render"], _LAST["ignore"])
+    after = reference_loop.score_render(seen, made, tier=tier)
     worse = after["psnr"] < before["psnr"]
     if worse:
         send_command("fit_finish", {"undo": True})
         _LAST.clear()
     reference_loop.set_camera("implied")
-    wanted, copy = _open(reference), _open(finished["render"])
+    wanted, copy = _open(seen), _open(made)
     out = {"status": "ok" if not worse else "failed", "before": _short(before), "after": _short(after), "metrics": after, "finished": searched["done"],
            "renders": finished["renders"], "changed": {} if worse else finished["values"],
            "view": {"view_transform": finished["view_transform"], "look": finished["look"]}, "skipped": finished["skipped"],
@@ -198,11 +219,12 @@ def _motion(args: dict, send_command) -> dict:
             frames, fps = cut["frames"], round(cut["fps"]) if cut.get("fps") else None
         if not frames:
             return {"status": "failed", "error": "Pass the reference as 'frames' or 'video'. Nothing was changed."}
-        started = send_command("fit_motion_start", {"frames": frames, "animate": args["animate"], "frame_start": int(args.get("frame_start", 1)), "frame_step": step, "fps": fps})
+        started = send_command("fit_motion_start", {"frames": frames, "ignore": args.get("ignore"), "animate": args["animate"], "frame_start": int(args.get("frame_start", 1)), "frame_step": step, "fps": fps})
         if _failed(started):
             return {"status": "failed", "error": started.get("error")}
         start = send_command("fit_frame", {"frame": int(args.get("frame_start", 1))})
-        match = reference_loop.score_render(frames[0], start["render"], tier=tier) if start.get("render") else {}
+        ignore = args.get("ignore") or []
+        match = reference_loop.score_render(_clear(frames[0], ignore), _clear(start["render"], ignore), tier=tier) if start.get("render") else {}
         if match.get("psnr", 99) < 15:
             send_command("fit_finish", {"undo": True})
             wanted, copy = _open(frames[0]), _open(start["render"])
@@ -210,7 +232,7 @@ def _motion(args: dict, send_command) -> dict:
                                                  "workflow.reference_fit first. Nothing was changed.", "frames": frames,
                     "comparison": _picture([[wanted, copy, _difference(wanted, copy)]], [["reference 1", "copy", "difference x4"]])}
         _LAST.clear()
-        _LAST.update(kind="motion", frames=frames, first=int(args.get("frame_start", 1)), step=step)
+        _LAST.update(kind="motion", frames=frames, first=int(args.get("frame_start", 1)), step=step, ignore=ignore)
     searched = _search(send_command, float(args.get("max_seconds", 180)))
     if _failed(searched):
         return {"status": "failed", "error": searched.get("error")}
@@ -225,8 +247,8 @@ def _motion(args: dict, send_command) -> dict:
         answer = send_command("fit_frame", {"frame": _LAST["first"] + i * _LAST["step"], "output_path": os.path.join(folder, f"copy_{i + 1:04d}.png")})
         if _failed(answer):
             return {"status": "failed", "error": answer.get("error")}
-        copies.append(answer["render"])
-    wanted = [frames[i] for i in picked]
+        copies.append(_clear(answer["render"], _LAST["ignore"]))
+    wanted = [_clear(frames[i], _LAST["ignore"]) for i in picked]
     score = reference_loop.score_sequence(wanted, copies, tier=tier)
     if score.get("error"):
         return {"status": "failed", "error": score["error"]}

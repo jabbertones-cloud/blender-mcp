@@ -73,7 +73,13 @@ def build_schemas() -> dict[str, dict[str, Any]]:
         "io.import": {
             "type": "object",
             "required": ["filepath"],
-            "properties": {"filepath": {"type": "string", "minLength": 1}},
+            "properties": {
+                "filepath": {"type": "string", "minLength": 1},
+                "name": {"type": "string", "minLength": 1, "description": "Put all imported parts under one empty with this name, so they move, turn and scale as one."},
+                "location": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Where the middle of its underside goes. Needs name."},
+                "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "XYZ in degrees. Needs name."},
+                "longest_side": {"type": "number", "exclusiveMinimum": 0, "description": "Scale it so that its longest side has this length. Needs name."},
+            },
             "additionalProperties": False,
         },
         "io.export": _model_schema(main.ExportInput),

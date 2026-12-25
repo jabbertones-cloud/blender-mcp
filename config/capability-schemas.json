@@ -777,6 +777,34 @@
       "filepath": {
         "minLength": 1,
         "type": "string"
+      },
+      "location": {
+        "description": "Where the middle of its underside goes. Needs name.",
+        "items": {
+          "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
+      },
+      "longest_side": {
+        "description": "Scale it so that its longest side has this length. Needs name.",
+        "exclusiveMinimum": 0,
+        "type": "number"
+      },
+      "name": {
+        "description": "Put all imported parts under one empty with this name, so they move, turn and scale as one.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "rotation": {
+        "description": "XYZ in degrees. Needs name.",
+        "items": {
+          "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
       }
     },
     "required": [

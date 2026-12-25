@@ -275,7 +275,7 @@ class Pose(Block):
         self.foot = min(c.z for c in corners)
         resting = any(abs(self.foot - level) < 0.12 * self.size for level in supports)
         step, near = reach * 0.02, self.size
-        rows = {"x": (step, 0.6 * near, 1e9), "y": (step, 0.6 * near, 1e9), "turn": (0.06, 0.8, 1e9), "size": (0.03, 0.35, 1.6),
+        rows = {"x": (step, 0.35 * near, 1e9), "y": (step, 0.35 * near, 1e9), "turn": (0.06, 0.6, 1e9), "size": (0.03, 0.25, 1.6),
                 "z": (step, (0.05 if resting or twin else 0.5) * near, 1e9), "lean_x": (0.05, 0.05 if resting else 0.3, 1e9),
                 "lean_y": (0.05, 0.05 if resting else 0.3, 1e9), "width": (0.03, 0.12, 1.2), "height": (0.03, 0.15, 1.2)}
         names = self.NAMES if self.sizes else [n for n in self.NAMES if n not in {"size", "width", "height"}]
@@ -401,7 +401,7 @@ class CameraPose(Block):
         super().__init__(obj.name, group, names, [0.03, 0.03, 0.02, fov * 0.02, fov * 0.02, 0.03] + ([0.03] if zoom else []),
                          [-math.pi, -1.5, -math.pi, -1.5, -1.5, -2.5] + ([-1.8] if zoom else []),
                          [math.pi, 1.5, math.pi, 1.5, 1.5, 2.5] + ([1.8] if zoom else []),
-                         [0.4, 0.3, 0.06, 0.3 * fov, 0.3 * fov, 0.35] + ([0.3] if zoom else []))
+                         [0.4, 0.3, 0.03, 0.3 * fov, 0.3 * fov, 0.35] + ([0.3] if zoom else []))
         self.rebase()
 
     @property
@@ -778,8 +778,24 @@ class Level:
     """One size to compare at, with the blurs that let far-apart shapes still pull on each other."""
     _made = {}
 
-    def __init__(self, width, height, blurs, samples):
+    # Outlines tell where things are, whatever their colour; flat areas tell what colour they are. A sky that shades
+    # differently must not pull the camera, so placing looks mostly at outlines and painting only at colours.
+    LOOKS = {"all": (1.0, 1.5), "places": (0.3, 2.0), "colours": (1.0, 0.0), "judge": (0.7, 2.0)}
+
+    def __init__(self, width, height, blurs, samples, ignore=(), look="all"):
         import numpy as np
+        color, detail = self.LOOKS[look]
+        self.mask = [np.ones((height, width, 1), np.float32) for _ in blurs]  # 0 where the reference shows a caption or logo
+        for mask, blur in zip(self.mask, blurs):
+            for left, top, right, bottom in ignore:  # fractions from the top left; pictures here start at the bottom row
+                near = blur + 0.5
+                mask[max(math.floor((1 - bottom) * height - near), 0):max(math.ceil((1 - top) * height + near), 0), max(math.floor(left * width - near), 0):max(math.ceil(right * width + near), 0)] = 0
+        self.detail = detail > 0
+        mask = np.concatenate([np.repeat(m, 3, axis=2).ravel() for m in self.mask])
+        self.parts = len(blurs) * (2 if self.detail else 1)  # outlines first, then colours
+        self.weight = 1 / math.sqrt(width * height * 3 * self.parts)
+        self.gain = np.concatenate(([mask * detail] if self.detail else []) + [mask * color]).astype(np.float32) * self.weight
+        self.flat = np.concatenate(([mask * 0] if self.detail else []) + [mask * color]).astype(np.float32) * self.weight  # what an even grey adds
         self.size, self.blurs, self.samples = (width, height), blurs, samples
 
         def kernel(n, sigma):
@@ -787,7 +803,7 @@ class Level:
             weight = np.exp(-0.5 * (distance / sigma) ** 2)
             return (weight / weight.sum(1, keepdims=True)).astype(np.float32)
         self.kernels = [(kernel(height, s), kernel(width, s)) if s else None for s in blurs]
-        self.weight = 1 / math.sqrt(width * height * 3 * len(blurs))
+        self.around = [(kernel(height, 2.5 * s + 1), kernel(width, 2.5 * s + 1)) for s in blurs] if self.detail else []
         self.rows, self.columns = np.arange(height) * GRID[1] // height, np.arange(width) * GRID[0] // width
 
     def footprint(self, change):
@@ -805,12 +821,15 @@ class Level:
     def spread(self, print_):
         import numpy as np
         mask = print_[self.rows][:, self.columns].astype(np.float32)
-        return np.tile(np.repeat(mask.ravel(), 3), len(self.blurs))
+        return np.tile(np.repeat(mask.ravel(), 3), self.parts)
 
     def features(self, picture):
         import numpy as np
-        out = [picture if k is None else np.einsum("ij,jkc->ikc", k[0], np.einsum("kl,jlc->jkc", k[1], picture)) for k in self.kernels]
-        return np.concatenate([o.ravel() for o in out]) * self.weight
+        def blurred(by):
+            return picture if by is None else np.einsum("ij,jkc->ikc", by[0], np.einsum("kl,jlc->jkc", by[1], picture))
+        soft = [blurred(k) for k in self.kernels]
+        out = [near - blurred(k) for near, k in zip(soft, self.around)] + soft
+        return np.concatenate([o.ravel() for o in out]) * self.gain
 
 
 class Settings:
@@ -865,6 +884,11 @@ _SCRATCH = os.path.join(tempfile.gettempdir(), f"openclaw_fit_{os.getpid()}.png"
 
 # ── The search ───────────────────────────────────────────────────────────────
 
+# How much a likely error in the block-in costs, as a share of the misfit. A copy that gets close pays nothing. One that
+# cannot, because the scene lacks a shadow or a sky, must not bend a good camera to make up for it.
+HOLD = float(os.environ.get("HOLD", 0.05))
+
+
 class Search:
     """Damped Gauss-Newton over blocks of numbers. Every method that renders is a generator that yields after each render."""
 
@@ -913,12 +937,15 @@ class Search:
     best = None  # (cost, snapshot) of the closest copy so far
 
     def remember(self):
-        """Judge the scene as it stands and keep it if nothing was closer. A generator, like all that render."""
+        """Judge the scene as it stands and keep it if nothing was closer. If something clearly was, go on from there.
+        A generator, like all that render."""
         self.show(self.x)
         cost = self.judge()
         yield
         if self.best is None or cost <= self.best[0]:
             self.best = (cost, self.snapshot())
+        elif cost > 1.03 * self.best[0]:
+            self.restore(self.best[1])
 
     # numbers to scene to picture
     def show(self, x):
@@ -989,7 +1016,7 @@ class Search:
         picture says little about where they were, instead of letting them roll away to explain a shadow."""
         return float(x @ self.prior @ x)
 
-    def descend(self, chosen, level, target, turns, tolerance=0.01, slopes=None, stiff=0.03):
+    def descend(self, chosen, level, target, turns, tolerance=0.01, slopes=None, stiff=HOLD):
         """Improve self.x over the chosen numbers. Returns (cost, slopes)."""
         np = self.np
         chosen = np.array(chosen, int)
@@ -1082,25 +1109,59 @@ SOFT = 0.15  # differences above this (of 0 to 1) count linearly
 
 
 class StillFit(Search):
-    def __init__(self, scene, blocks, reference, transforms):
+    def __init__(self, scene, blocks, reference, transforms, ignore=()):
         super().__init__(scene, blocks)
+        self.ignore = ignore
         self.reference, self.transforms = reference, transforms
         self.levels, self.shape = {}, reference.shape[:2]
         self.aspect = reference.shape[1] / reference.shape[0]
 
-    def level(self, side, blurs, samples):
-        key = (side, tuple(blurs), samples)
+    def level(self, side, blurs, samples, look="all"):
+        key = (side, tuple(blurs), samples, look)
         if key not in self.levels:
             width = side if self.aspect >= 1 else max(round(side * self.aspect), 16)
             height = max(round(side / self.aspect), 16) if self.aspect >= 1 else side
-            level = Level(width, height, blurs, samples)
+            level = Level(width, height, blurs, samples, self.ignore, look)
             self.levels[key] = (level, level.features(_shrink(self.reference, width, height)))
         return self.levels[key]
 
     def judge(self):
         """The one number that decides between two states of the scene."""
-        level, target = self.level(128, (2.0, 0.7), 16)
+        level, target = self.level(200, (1.0,), 16, "judge")
         return self.cost(self.look(self.x, level) - target)
+
+    def tidy(self):
+        """Put back every object whose move did not make the sharp picture better. Things moved together carry along some
+        that were right already."""
+        cost, away = self.judge(), []
+        yield
+        for block, at in zip(self.blocks, self.at):
+            if block.group == "objects" and self.np.abs(self.x[at] / self.scale[at]).max() > 0.2:
+                away.append((float(self.np.abs(self.x[at] / self.trust[at]).max()), at.start, at))
+        for _, _, at in sorted(away, reverse=True):
+            moved = self.x[at].copy()
+            self.x[at] = 0
+            back = self.judge()
+            yield
+            if back < cost * 1.001:
+                cost = back
+            else:
+                self.x[at] = moved
+        self.show(self.x)
+
+    def either(self, *routes):
+        """Blurred pictures pull a rough block-in into place and shake a good one out of it. Take each way from the same
+        start and keep the one that looks sharper."""
+        start, ends = self.snapshot(), []
+        for route in ([], *routes):  # or stay
+            self.restore(start)
+            for step in route:
+                yield from step()
+            level, target = self.level(160, (1.0,), 16, "places")
+            ends.append((self.cost(self.look(self.x, level) - target), len(ends), self.snapshot()))
+            yield
+        self.log.append((self.stage, [_db(row[0]) for row in ends]))
+        self.restore(min(ends)[2])
 
     def run(self):
         everything = self.pick()
@@ -1110,14 +1171,21 @@ class StillFit(Search):
         camera = self.pick("camera")
         main = [i for i in self.pick("objects") if self.names[i] in Pose.MAIN] + self.pick("custom")
         self.stage = "brightness"
-        yield from self.descend(paint, *self.level(48, (3.0,), 8), turns=5)
+        yield from self.descend(paint, *self.level(48, (3.0,), 8, "colours"), turns=5)
+        self.stage = "first light directions"  # a missing shadow would pull the camera
+        yield from self.aim_lights()
         self.stage = "camera"
-        yield from self.descend(camera + light, *self.level(48, (4.0, 2.0), 8), turns=8)
+        yield from self.either(
+            [lambda: self.descend(camera, *self.level(64, (4.0, 2.0), 8, "places"), turns=8), lambda: self.descend(camera, *self.level(96, (1.5,), 8, "places"), turns=5)],
+            [lambda: self.descend(camera, *self.level(96, (1.5,), 8, "places"), turns=6)])
         self.stage = "colours"
-        yield from self.descend(tone, *self.level(48, (2.0,), 8), turns=4)
+        yield from self.descend(tone, *self.level(48, (2.0,), 8, "colours"), turns=4)
         self.stage = "object places"
-        yield from self.nudge_objects()
-        yield from self.descend(camera + main + tone, *self.level(64, (4.0, 1.5), 8), turns=8)
+        yield from self.either(
+            [self.nudge_objects, lambda: self.descend(camera + main + tone, *self.level(64, (4.0, 1.5), 8, "places"), turns=8),
+             lambda: self.descend(camera + main, *self.level(112, (1.5,), 8, "places"), turns=4), self.tidy],
+            [lambda: self.descend(camera + main, *self.level(112, (1.5,), 8, "places"), turns=6), self.tidy])
+        yield from self.remember()
         self.stage = "perspective"
         yield from self.try_perspectives(camera, main)
         yield from self.remember()
@@ -1128,6 +1196,7 @@ class StillFit(Search):
             yield from self.try_transforms(tone, paint, self.transforms, turns=3)
         self.stage = "everything, small"
         yield from self.descend(everything, *self.level(80, (3.0, 1.0), 8), turns=12)
+        yield from self.tidy()
         yield from self.remember()
         yield from self.escape(camera + main + tone, everything)
         self.stage = "surfaces"
@@ -1139,7 +1208,8 @@ class StillFit(Search):
         self.stage = "stray objects"
         yield from self.nudge_objects(80, (1.5,), (0.35, 0.9))
         self.stage = "everything"
-        yield from self.descend(everything, *self.level(112, (2.0, 0.7), 12), turns=12, tolerance=0.004, stiff=0.02)
+        yield from self.descend(everything, *self.level(112, (2.0, 0.7), 12), turns=12, tolerance=0.004)
+        yield from self.tidy()
         yield from self.remember()
         self.stage = "odd objects"
         yield from self.rework_objects()
@@ -1147,11 +1217,12 @@ class StillFit(Search):
         yield from self.try_surfaces()
         self.stage = "fine detail"
         self.fast = self.scene.view_settings.view_transform in {"Standard", "Filmic"}
-        yield from self.descend(everything, *self.level(160, (1.5, 0.6), 16), turns=12, tolerance=0.004, stiff=0.02)
+        yield from self.descend(everything, *self.level(160, (1.5, 0.6), 16), turns=12, tolerance=0.004)
+        yield from self.tidy()
         yield from self.remember()
         self.stage = "edges and highlights"
         yield from self.try_surfaces(200, (0.7,))
-        yield from self.descend(everything, *self.level(240, (1.0,), 16), turns=6, tolerance=0.004, stiff=0.02)
+        yield from self.descend(everything, *self.level(240, (1.0,), 16), turns=6, tolerance=0.004)
         yield from self.remember()
         self.stage = "done"
 
@@ -1161,16 +1232,15 @@ class StillFit(Search):
         if block is None:
             return
         at = self.at[self.blocks.index(block)].start
-        level, target = self.level(80, (3.0, 1.0), 8)
-        start, tries = self.x.copy(), []
-        for change in (0, -0.4, -0.8, 0.5):
-            self.x = start.copy()
-            self.x[at + 5:at + 7] += change
-            cost, _ = yield from self.descend(camera + main, level, target, turns=7)
-            tries.append((cost, self.x.copy()))
-            self.log.append(("perspective", change, _db(cost)))
-        self.x = min(tries, key=lambda row: row[0])[1]
-        self.show(self.x)
+        if len(main) > 50:  # many things hold the view already, and moving them all each time takes long
+            main = []
+
+        def from_there(change):
+            def go():
+                self.x[at + 5:at + 7] += change
+                yield from self.descend(camera + main, *self.level(80, (3.0, 1.0), 8, "places"), turns=7)
+            return [go, lambda: self.descend(camera + main, *self.level(112, (1.5,), 8, "places"), turns=3)]
+        yield from self.either(*[from_there(change) for change in (-0.4, -0.8, 0.5)])
 
     def try_surfaces(self, side=96, blurs=(1.0,)):
         """A highlight that is not there yet gives no slope to follow, so try shiny, dull and metal outright."""
@@ -1220,14 +1290,37 @@ class StillFit(Search):
             best = min(cost, best)
             self.show(self.x)
 
-    def nudge_objects(self, side=64, blurs=(2.0,), reaches=(0.6, 1.3)):
+    def outline(self, block):
+        """The part of the picture an object covers, as fractions from the bottom left, or None when it is out of sight."""
+        from bpy_extras.object_utils import world_to_camera_view
+        spots = [world_to_camera_view(self.scene, self.scene.camera, c) for c in _bounds(block.object)]
+        if min(s.z for s in spots) <= 0:
+            return None
+        left, right, bottom, top = min(s.x for s in spots), max(s.x for s in spots), min(s.y for s in spots), max(s.y for s in spots)
+        return (left, bottom, right, top) if right > 0 and top > 0 and left < 1 and bottom < 1 else None
+
+    def worst_placed(self, most):
+        """The objects with the largest misfit where they stand. In a crowd, most things are fine and cost only time."""
+        level, target = self.level(96, (1.5,), 8, "places")
+        width, height = level.size
+        misfit = ((self.look(self.x, level) - target) ** 2)[:width * height * 3].reshape(height, width, 3).sum(2)
+        ranked = []
+        for block, at in zip(self.blocks, self.at):
+            if isinstance(block, Pose):
+                box = self.outline(block)
+                if box is None:
+                    continue
+                left, right = max(int(box[0] * width) - 1, 0), min(int(box[2] * width) + 2, width)
+                bottom, top = max(int(box[1] * height) - 1, 0), min(int(box[3] * height) + 2, height)
+                ranked.append((float(misfit[bottom:top, left:right].sum()), at.start, block, at))
+        return [(block, at) for _, _, block, at in sorted(ranked, key=lambda row: (-row[0], row[1]))[:most]]
+
+    def nudge_objects(self, side=64, blurs=(2.0,), reaches=(0.6, 1.3), most=8):
         """Blurred pictures pull a shape a short way. Try each one further off, on the ground and up."""
-        level, target = self.level(side, blurs, 8)
+        level, target = self.level(side, blurs, 8, "places")
         best = self.cost(self.look(self.x, level) - target)
         yield
-        for block, at in zip(self.blocks, self.at):
-            if not isinstance(block, Pose):
-                continue
+        for block, at in self.worst_placed(most):
             start = self.x.copy()
             for reach in reaches:
                 for angle in range(8):
@@ -1252,14 +1345,14 @@ class StillFit(Search):
     def aim_lights(self):
         """Shadows and shading tell where a lamp is, whatever its strength, so compare with brightness taken out."""
         np = self.np
-        level, target = self.level(64, (1.5,), 12)
+        level, target = self.level(64, (1.5,), 12, "colours")
         goal = target.reshape(-1, 3)
 
         def unlike(features):
             total = 0.0
             seen = features.reshape(-1, 3)
             for c in range(3):
-                basis = np.stack([seen[:, c], np.full(len(seen), level.weight, np.float32)], 1)
+                basis = np.stack([seen[:, c], level.flat[::3]], 1)
                 answer = np.linalg.lstsq(basis, goal[:, c], rcond=None)
                 total += float(((basis @ answer[0] - goal[:, c]) ** 2).sum())
             return total
@@ -1298,7 +1391,7 @@ class StillFit(Search):
     def try_transforms(self, tone, paint, transforms, turns, looks=False):
         """The view transform and look are names, not numbers: refit the tones under each and keep the closest."""
         view = self.scene.view_settings
-        level, target = self.level(72, (1.0,), 12)
+        level, target = self.level(72, (1.0,), 12, "colours")
         now = (view.view_transform, view.look)
         start, tried = self.x.copy(), []
 
@@ -1308,7 +1401,7 @@ class StillFit(Search):
             view.look = look
             self.x = x.copy()
             if (transform, look) != now:
-                yield from self.descend(paint, *self.level(48, (2.0,), 8), turns=4)
+                yield from self.descend(paint, *self.level(48, (2.0,), 8, "colours"), turns=4)
             cost, _ = yield from self.descend(tone, level, target, turns=more)
             self.log.append((transform, look, _db(cost)))
             tried.append((cost * (0.97 if (transform, look) == now else 1), transform, look, self.x.copy()))
@@ -1343,6 +1436,7 @@ class StillFit(Search):
             yield from self.nudge_objects()
             yield from self.descend(main, *self.level(64, (4.0, 1.5), 8), turns=5)
             yield from self.descend(everything, *self.level(80, (3.0, 1.0), 8), turns=6)
+            yield from self.tidy()
             cost = self.judge()
             yield
             if cost > keep[0] * 0.95:
@@ -1410,7 +1504,7 @@ def _moving_blocks(scene, names):
 class MotionFit(Search):
     """Follow the moving things from frame to frame, then turn where they were into keyframes."""
 
-    def __init__(self, scene, blocks, pictures, numbers):
+    def __init__(self, scene, blocks, pictures, numbers, ignore=()):
         super().__init__(scene, blocks)
         self.pictures, self.numbers = pictures, numbers
         first = _load_picture(pictures[0])
@@ -1418,8 +1512,8 @@ class MotionFit(Search):
 
         def size(side):
             return (side, max(round(side / self.aspect), 16)) if self.aspect >= 1 else (max(round(side * self.aspect), 16), side)
-        self.rough = Level(*size(64), (4.0, 1.5), 8)
-        self.sharp = Level(*size(128), (1.5, 0.6), 12)
+        self.rough = Level(*size(64), (4.0, 1.5), 8, ignore)
+        self.sharp = Level(*size(128), (1.5, 0.6), 12, ignore)
         self.targets = {}
         self.apart = self.np.array([(b.size / 2 if isinstance(b, Pose) and n in "xyz" else 0.4) for b in blocks for n in b.names])
         self.jumps = any(isinstance(b, (Pose, BoneTurn)) for b in blocks)
@@ -1481,7 +1575,7 @@ class MotionFit(Search):
         now, count, out = self.target(i)[0], width * height * 3, []
         for n, block in enumerate(self.blocks):
             if self.seen[n] is not None:
-                change = np.abs(now[-count:] - self.seen[n][-count:]).reshape(height, width, 3).max(2) / self.rough.weight > 0.012
+                change = np.abs(now[-count:] - self.seen[n][-count:]).reshape(height, width, 3).max(2) / self.rough.weight > 0.012  # the finest colours come last
                 if isinstance(block, Pose):
                     spots = [world_to_camera_view(self.scene, self.scene.camera, c) for c in _bounds(block.object)]
                     if min(s.z for s in spots) > 0:
@@ -1770,7 +1864,7 @@ def handle_fit_start(params):
         return {"error": f"Nothing to fit is left: {skipped}. Nothing was changed."}
     before = _before(scene, blocks)
     _match_shape(scene, reference)
-    search = StillFit(scene, blocks, reference, transforms)
+    search = StillFit(scene, blocks, reference, transforms, params.get("ignore") or ())
     with search.settings:
         search.best = (search.judge(), search.snapshot())
     _SESSION.clear()
@@ -1793,7 +1887,7 @@ def handle_fit_motion_start(params):
     blocks = _moving_blocks(scene, params.get("animate") or [])
     before = {**_before(scene, blocks), "frames": now[0], "now": now[1]}
     before["actions"] = _take_over(scene, blocks)
-    search = MotionFit(scene, blocks, frames, numbers)
+    search = MotionFit(scene, blocks, frames, numbers, params.get("ignore") or ())
     _match_shape(scene, _load_picture(frames[0]))
     scene.frame_start, scene.frame_end = first, numbers[-1]
     if params.get("fps"):

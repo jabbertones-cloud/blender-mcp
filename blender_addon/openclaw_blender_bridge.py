@@ -739,12 +739,66 @@ def handle_import_file(params):
     if not importer:
         return {"error": f"Unsupported format: {ext}. Supported: {list(importers.keys())}"}
 
-    before = set(o.name for o in bpy.data.objects)
+    placing = [key for key in ("location", "rotation", "longest_side") if params.get(key) is not None]
+    if placing and not params.get("name"):
+        return {"error": f"{', '.join(placing)} needs a name for the group of imported parts. Nothing was imported."}
+    if params.get("name") in bpy.data.objects:
+        return {"error": f"'{params['name']}' already exists. Nothing was imported."}
+    before, pictures = set(bpy.data.objects), set(bpy.data.images)
     importer()
-    after = set(o.name for o in bpy.data.objects)
-    new_objects = list(after - before)
+    new = [o for o in bpy.data.objects if o not in before]
+    answer = {"imported": filepath, "new_objects": sorted(o.name for o in new)}
+    missing = _find_textures(filepath, [i for i in bpy.data.images if i not in pictures])
+    if missing:
+        answer["missing_textures"] = missing
+        answer["warning"] = "These pictures were not found next to the file, so what uses them shows bright pink. Give it new materials, or import a copy that has its textures."
+    corners = [o.matrix_world @ Vector(c) for o in new if o.type in {"MESH", "CURVE", "SURFACE", "FONT", "META"} for c in o.bound_box]
+    if params.get("name") and new:
+        low, high = ([f(c[i] for c in corners) if corners else 0.0 for i in range(3)] for f in (min, max))
+        group = bpy.data.objects.new(params["name"], None)
+        bpy.context.scene.collection.objects.link(group)
+        group.location = ((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2])
+        bpy.context.view_layer.update()
+        for obj in new:
+            if obj.parent is None:
+                place = obj.matrix_world.copy()
+                obj.parent = group
+                obj.matrix_parent_inverse = group.matrix_world.inverted()
+                obj.matrix_world = place
+        if params.get("location") is not None:
+            group.location = params["location"]
+        if params.get("rotation") is not None:
+            group.rotation_euler = [math.radians(v) for v in params["rotation"]]
+        if params.get("longest_side"):
+            group.scale = [params["longest_side"] / max(max(h - l for l, h in zip(low, high)), 1e-9)] * 3
+        bpy.context.view_layer.update()
+        answer["group"] = group.name
+        corners = [o.matrix_world @ Vector(c) for o in new if o.type in {"MESH", "CURVE", "SURFACE", "FONT", "META"} for c in o.bound_box]
+    if corners:
+        answer["size"] = [round(max(c[i] for c in corners) - min(c[i] for c in corners), 4) for i in range(3)]
+    return answer
 
-    return {"imported": filepath, "new_objects": new_objects}
+
+def _find_textures(filepath, images):
+    """Kits keep one texture folder for many models, and copies of a model lose it. Look for lost pictures by name near
+    the file. Returns the names still missing."""
+    lost = [i for i in images if i.source == "FILE" and not i.packed_file and not os.path.isfile(bpy.path.abspath(i.filepath, library=i.library))]
+    if not lost:
+        return []
+    found, seen = {}, 0
+    for folder, _, names in os.walk(os.path.dirname(os.path.abspath(filepath))):
+        for name in names:
+            found.setdefault(name.lower(), os.path.join(folder, name))
+        seen += len(names)
+        if seen > 20000:
+            break
+    for image in lost[:]:
+        near = found.get(os.path.basename(image.filepath.replace("\\", "/")).lower())
+        if near:
+            image.filepath = near
+            image.reload()
+            lost.remove(image)
+    return sorted(os.path.basename(i.filepath) or i.name for i in lost)
 
 
 def handle_export_file(params):
