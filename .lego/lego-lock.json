@@ -1158,7 +1158,7 @@
       "license": "BSD-2-Clause",
       "rationale": "Installs a working ffmpeg on every platform, which cuts the frames COLMAP reads.",
       "repository": "imageio/imageio-ffmpeg",
-      "url": "https://github.com/imageio/imageio-ffmpeg/tree/06bfcb1c45363066dea2c02ab0dda2999642d5a3"
+      "url": "https://github.com/imageio/imageio-ffmpeg/tree/06bfcb1c45363066dea2c02ab0dda2999642d5a3/imageio_ffmpeg"
     }
   ],
   "research_evidence": {
