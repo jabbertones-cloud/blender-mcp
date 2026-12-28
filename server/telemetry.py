@@ -19,6 +19,7 @@ References:
 """
 
 import os
+import sys
 import time
 from typing import Optional, Callable, Dict, Any
 
@@ -91,7 +92,7 @@ def setup_tracer(service_name: str = "openclaw-blender-mcp") -> None:
 
     except Exception as e:
         # Graceful failure
-        print(f"Warning: Failed to setup OpenTelemetry: {e}")
+        print(f"Warning: Failed to setup OpenTelemetry: {e}", file=sys.stderr)
 
 
 def traced_tool(tool_name: str):
@@ -138,7 +139,7 @@ def traced_tool(tool_name: str):
                             pre_snapshot.get("total_vertices", 0),
                         )
                     except Exception as e:
-                        print(f"Warning: snapshot hook failed: {e}")
+                        print(f"Warning: snapshot hook failed: {e}", file=sys.stderr)
 
                 # Execute tool
                 start_time = time.time()
@@ -172,7 +173,7 @@ def traced_tool(tool_name: str):
                                 span.set_attribute("blender.objects_delta", obj_delta)
                                 span.set_attribute("blender.vertices_delta", vert_delta)
                         except Exception as e:
-                            print(f"Warning: post-snapshot failed: {e}")
+                            print(f"Warning: post-snapshot failed: {e}", file=sys.stderr)
 
                     # Response attributes
                     span.set_attribute("mcp.tool.duration_ms", duration_ms)

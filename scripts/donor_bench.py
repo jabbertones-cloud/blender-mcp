@@ -1,6 +1,7 @@
 """Baseline against donor on the same measure, as the Lego gate reads it: the last line is JSON.
 
     python scripts/donor_bench.py metals
+    python scripts/donor_bench.py score
     python scripts/donor_bench.py camera     # with bpy and requirements.txt installed
 """
 import json
@@ -20,6 +21,20 @@ def metals():
             "candidate": round(apart({m: table[m]["color"][:3] for m in TRUTH}), 4), "direction": "lower"}
 
 
+def score():
+    """Two wrong copies of a red ball: one in grey, one in a green of the same brightness. The old score saw brightness only and passed both (63 dB and up, SSIM 1.000)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from PIL import Image, ImageDraw
+    from scripts.render_score import score_tiered
+    with tempfile.TemporaryDirectory() as folder:
+        for name, color in (("red", (200, 40, 40)), ("grey", (74, 74, 74)), ("green", (40, 88, 40))):
+            picture = Image.new("RGB", (256, 256), (235, 235, 235))
+            ImageDraw.Draw(picture).ellipse((48, 48, 208, 208), fill=color)
+            picture.save(f"{folder}/{name}.png")
+        passed = sum(score_tiered(f"{folder}/red.png", f"{folder}/{name}.png")["passed"] for name in ("grey", "green"))
+    return {"metric": "wrong colours accepted as a perfect copy, out of 2", "baseline": 2, "candidate": passed, "direction": "lower"}
+
+
 def camera():
     """The old step was blocked in Blender without a window and never built a camera, so it scores 0 frames."""
     sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
@@ -33,5 +48,5 @@ def camera():
 
 
 if __name__ == "__main__":
-    result = {"metals": metals, "camera": camera}[sys.argv[1]]()
+    result = {"metals": metals, "score": score, "camera": camera}[sys.argv[1]]()
     print(json.dumps(result), flush=True)

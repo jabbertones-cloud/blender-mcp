@@ -326,7 +326,7 @@ def handle_product_lighting(params):
             "ownership": OWNER_VALUE}
 
 
-CAMERA_STYLES = ("turntable", "hero_reveal", "detail_orbit")
+CAMERA_STYLES = ("turntable", "hero_reveal", "detail_orbit", "still")
 
 
 def handle_product_camera(params):
@@ -364,14 +364,17 @@ def handle_product_camera(params):
     ease = "BEZIER"
     if style == "turntable":
         end, ease = (end[0], end[1], 360.0), "LINEAR"
+    elif style == "still":  # orbit_angle turns the view: 0 is the front, 90 the right side
+        start = end = (distance, focal, float(params.get("orbit_angle") or 0.0))
     elif style == "hero_reveal":
         start = (float(params.get("start_distance") or distance * 2), float(params.get("start_focal") or focal * 0.7), 0.0)
     else:
         end = (float(params.get("end_distance") or distance * 0.6), end[1], float(params.get("orbit_angle") or 120.0))
 
-    scene.render.fps = fps
-    scene.frame_start = 1
-    scene.frame_end = frames
+    if style != "still":
+        scene.render.fps = fps
+        scene.frame_start = 1
+        scene.frame_end = frames
     collection = _scene_collection(scene)
     cam_data = bpy.data.cameras.new("OpenClaw_Product_Camera")
     cam_data.dof.use_dof = use_dof
@@ -413,7 +416,7 @@ def handle_product_camera(params):
     for frame in (1, (1 + frames) // 2, frames):
         scene.frame_set(frame)
         path.append((_vec(cam_obj.matrix_world.translation), round(cam_data.lens, 3)))
-    if max((Vector(p[0]) - Vector(path[0][0])).length for p in path) < 1e-4 and len({p[1] for p in path}) == 1:
+    if style != "still" and max((Vector(p[0]) - Vector(path[0][0])).length for p in path) < 1e-4 and len({p[1] for p in path}) == 1:
         raise RuntimeError(f"Camera style '{style}' produced no motion. Give different start and end distances, "
                            f"focal lengths or an orbit_angle.")
     scene.frame_set(frames if style == "hero_reveal" else 1)  # a still then shows the composed frame

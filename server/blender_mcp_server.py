@@ -62,6 +62,7 @@ except ImportError:
 BLENDER_HOST = resolve_blender_host()
 BLENDER_PORT = resolve_blender_port()  # Supports BLENDER_PORT and OPENCLAW_PORT
 SOCKET_TIMEOUT = float(os.getenv("OPENCLAW_TIMEOUT", "30.0"))
+RENDER_TIMEOUT = float(os.getenv("OPENCLAW_TIMEOUT") or os.getenv("OPENCLAW_RENDER_TIMEOUT") or 3600)  # as in blender_mcp_guided.py
 COMPACT_MODE = os.getenv("OPENCLAW_COMPACT", "").lower() in ("1", "true", "yes")
 MAX_RESPONSE_CHARS = 4000
 BLENDER_REGISTRY_PATH = os.getenv("BLENDER_REGISTRY_PATH", "config/blender-instances.json")
@@ -181,7 +182,8 @@ def send_command(command: str, params: dict = None) -> dict:
 
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(SOCKET_TIMEOUT)
+        timeout = RENDER_TIMEOUT if command == "render" else SOCKET_TIMEOUT
+        sock.settimeout(timeout)
         sock.connect((BLENDER_HOST, BLENDER_PORT))
         sock.sendall(json.dumps(payload).encode("utf-8"))
 
@@ -213,7 +215,7 @@ def send_command(command: str, params: dict = None) -> dict:
             "Install > select openclaw_blender_bridge.py"
         }
     except socket.timeout:
-        return {"error": "Blender command timed out (30s). The operation may still be running in Blender."}
+        return {"error": f"Blender command timed out ({timeout:g}s). The operation may still be running in Blender."}
     except Exception as e:
         return {"error": f"Socket error: {str(e)}", "traceback": traceback.format_exc()}
 
@@ -1547,11 +1549,12 @@ async def blender_forensic_scene(input: ForensicSceneInput) -> str:
 # PRODUCT ANIMATION TOOLS (auto-registered if product_animation_tools.py exists)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# Log lines go to stderr: over stdio, stdout is the MCP connection itself.
 if _HAS_PRODUCT_TOOLS:
     _product_tool_names = register_product_tools(mcp, send_command, format_result)
-    print(f"[OpenClaw] Registered {len(_product_tool_names)} product animation tools: {', '.join(_product_tool_names)}")
+    print(f"[OpenClaw] Registered {len(_product_tool_names)} product animation tools: {', '.join(_product_tool_names)}", file=sys.stderr)
 else:
-    print("[OpenClaw] Product animation tools not found — skipping (place product_animation_tools.py in server/)")
+    print("[OpenClaw] Product animation tools not found — skipping (place product_animation_tools.py in server/)", file=sys.stderr)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1567,10 +1570,10 @@ def _try_register(module_name, registrar_name, *args, **kwargs):
         mod = importlib.import_module(module_name)
         registrar = getattr(mod, registrar_name)
         names = registrar(mcp, send_command, format_result, *args, **kwargs)
-        print(f"[OpenClaw] Registered {len(names)} {module_name} tools: {', '.join(names)}")
+        print(f"[OpenClaw] Registered {len(names)} {module_name} tools: {', '.join(names)}", file=sys.stderr)
         return names
     except Exception as e:
-        print(f"[OpenClaw] {module_name}.{registrar_name} skipped: {e}")
+        print(f"[OpenClaw] {module_name}.{registrar_name} skipped: {e}", file=sys.stderr)
         return []
 
 # Phase 3 — agent loop (router, plan, act, critique, verify, session_status)
@@ -1592,7 +1595,7 @@ _PRODUCT_SHOT_TOOLS = (_try_register("server.product_shot", "register_product_sh
                        or _try_register("product_shot", "register_product_shot_tools"))
 
 print(f"[OpenClaw] v3.0.0 tool registration complete. "
-      f"agent_loop={len(_AGENT_LOOP_TOOLS)}, spatial={len(_SPATIAL_TOOLS)}, extended={len(_EXTENDED_TOOLS)}")
+      f"agent_loop={len(_AGENT_LOOP_TOOLS)}, spatial={len(_SPATIAL_TOOLS)}, extended={len(_EXTENDED_TOOLS)}", file=sys.stderr)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1664,5 +1667,5 @@ async def blender_instances(action: str = "list", port: Optional[int] = None, po
 # ═══════════════════════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":
-    print(f"[OpenClaw MCP] Targeting Blender on {BLENDER_HOST}:{BLENDER_PORT}")
+    print(f"[OpenClaw MCP] Targeting Blender on {BLENDER_HOST}:{BLENDER_PORT}", file=sys.stderr)
     mcp.run()

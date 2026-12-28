@@ -16,7 +16,7 @@ statement in guides/product-shot.md):
 
 This tool deliberately reuses the preset machinery the six product_*
 tools built (materials, lighting rigs, quality/resolution maps and the
-bpy code generators in product_animation_tools.py) — the presets were
+add-on's product handlers) — the presets were
 never the problem. What it adds is the missing half: one call that runs
 the whole procedure (material → lighting → camera → render settings →
 compositor → render), then verifies the result and says so.
@@ -28,13 +28,15 @@ override with env BLENDER_PRODUCT_SHOT_FAILURE_LOG).
 from __future__ import annotations
 
 import base64
+import io
 import json
-import math
 import os
+import tempfile
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, Optional
 
+from PIL import Image, ImageStat
 from pydantic import BaseModel, Field, model_validator
 
 try:  # server runs as a package (from repo root) or flat (from server/)
@@ -45,12 +47,9 @@ try:  # server runs as a package (from repo root) or flat (from server/)
         RES_MAP,
         RenderQuality,
         ResolutionPreset,
-        _gen_compositor_code,
-        _gen_lighting_code,
-        _gen_material_code,
-        _gen_render_code,
     )
-    from server.image_similarity import compare_png_bytes, decode_png_gray
+    from scripts.render_score import score_tiered
+    from server.capability_executor import _lighting_arguments, _material_arguments
 except ModuleNotFoundError:  # pragma: no cover - flat layout fallback
     from product_animation_tools import (  # type: ignore
         LightingRigPreset,
@@ -59,12 +58,11 @@ except ModuleNotFoundError:  # pragma: no cover - flat layout fallback
         RES_MAP,
         RenderQuality,
         ResolutionPreset,
-        _gen_compositor_code,
-        _gen_lighting_code,
-        _gen_material_code,
-        _gen_render_code,
     )
-    from image_similarity import compare_png_bytes, decode_png_gray  # type: ignore
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from scripts.render_score import score_tiered
+    from server.capability_executor import _lighting_arguments, _material_arguments
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -161,63 +159,6 @@ _VIEWPOINTS = {
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# BLENDER-SIDE CODE — static product camera
-# (The product_* camera generator only builds ANIMATED rigs; a packshot
-#  needs the same rig frozen at frame 1. Same names, so the two tools
-#  overwrite each other's rigs cleanly instead of piling up cameras.)
-# ═══════════════════════════════════════════════════════════════════════════════
-
-def _gen_static_camera_code(brief: ProductShotInput) -> str:
-    vp = _VIEWPOINTS[brief.viewpoint.value]
-    azimuth = math.radians(vp["azimuth_deg"])
-    height = brief.camera_height * vp["height_scale"]
-    dx = brief.camera_distance * math.cos(azimuth)
-    dy = brief.camera_distance * math.sin(azimuth)
-    target = json.dumps(brief.subject)
-    return f"""
-import bpy, math
-target = bpy.data.objects.get({target})
-if not target:
-    __result__ = {{"error": "Object '" + {target} + "' not found"}}
-else:
-    for o in list(bpy.data.objects):
-        if o.name == "Product_Camera":
-            bpy.data.objects.remove(o, do_unlink=True)
-    # Frame the evaluated bounding-box centre, not the object origin —
-    # origins are routinely metres away from the visible mesh.
-    centre = target.location.copy()
-    if hasattr(target, "bound_box") and target.bound_box:
-        try:
-            dg = bpy.context.evaluated_depsgraph_get()
-            ev = target.evaluated_get(dg)
-            corners = [ev.matrix_world @ Vector(c) for c in ev.bound_box]
-            if corners:
-                centre = sum(corners, Vector()) / len(corners)
-        except Exception:
-            pass
-    cd = bpy.data.cameras.new("ProductCamData")
-    cd.lens = {brief.focal_length}
-    cd.sensor_width = 36
-    cd.dof.use_dof = {brief.use_dof}
-    cd.dof.focus_object = target
-    cd.dof.aperture_fstop = {brief.f_stop}
-    co = bpy.data.objects.new("Product_Camera", cd)
-    bpy.context.collection.objects.link(co)
-    co.location = (centre.x + {dx}, centre.y + {dy}, centre.z + {height})
-    tr = co.constraints.new('TRACK_TO')
-    tr.target = target
-    tr.track_axis = 'TRACK_NEGATIVE_Z'
-    tr.up_axis = 'UP_Y'
-    scene = bpy.context.scene
-    scene.camera = co
-    scene.frame_set(1)
-    __result__ = {{"status": "ok", "camera": "Product_Camera",
-                   "viewpoint": "{brief.viewpoint.value}",
-                   "framing_centre": [centre.x, centre.y, centre.z]}}
-"""
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
 # FAILURE LOG — "failures are data"
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -259,16 +200,6 @@ def _safe_call(send_command_fn, command: str, params: dict) -> Dict[str, Any]:
     return resp if isinstance(resp, dict) else {"error": f"{command} returned non-dict {type(resp).__name__}"}
 
 
-def _jsonable_metrics(metrics: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    if metrics is None:
-        return None
-    out = dict(metrics)
-    if out.get("psnr_db") == float("inf"):
-        out["psnr_db"] = None
-        out["identical_to_golden"] = True
-    return out
-
-
 def execute_product_shot(
     send_command_fn,
     brief: ProductShotInput,
@@ -301,7 +232,7 @@ def execute_product_shot(
             "verdict": "fail",
             "spec": spec,
             "whats_off": list(result["whats_off"]),
-            "similarity": _jsonable_metrics(result.get("similarity")),
+            "similarity": result.get("similarity"),
             "audit": result.get("audit"),
             "render": result.get("render"),
         }
@@ -364,38 +295,31 @@ def execute_product_shot(
         return resp
 
     # 2. Material → 3. Lighting → 4. Camera → 5. Render settings (+compositor)
+    # through the add-on's own typed handlers, the ones the product.* capabilities use.
     if brief.material_preset is not None:
-        code = _gen_material_code(
-            brief.material_preset.value, subject,
-            color_override=brief.color_override,
-            roughness_override=brief.roughness_override,
-            add_imperfections=brief.imperfections,
-        )
-        if run_step("material", "execute_python", {"code": code}) is None:
+        if run_step("material", "product_material", _material_arguments({
+                "object_name": subject, "preset": brief.material_preset.value, "color_override": brief.color_override,
+                "roughness_override": brief.roughness_override, "add_imperfections": brief.imperfections})) is None:
             return result
 
-    gradient = brief.background is BackgroundMode.gradient
-    code = _gen_lighting_code(
-        brief.lighting_preset.value, brief.shadow_catcher, gradient,
-        hdri_path=brief.hdri_path, hdri_strength=brief.hdri_strength,
-    )
-    if run_step("lighting", "execute_python", {"code": code}) is None:
+    if run_step("lighting", "product_lighting", _lighting_arguments({
+            "preset": brief.lighting_preset.value, "shadow_catcher": brief.shadow_catcher,
+            "gradient_bg": brief.background is BackgroundMode.gradient,
+            "hdri_path": brief.hdri_path, "hdri_strength": brief.hdri_strength})) is None:
         return result
 
-    if run_step("camera", "execute_python",
-                {"code": _gen_static_camera_code(brief)}) is None:
+    view = _VIEWPOINTS[brief.viewpoint.value]
+    if run_step("camera", "product_camera", {
+            "style": "still", "target_object": subject, "orbit_angle": view["azimuth_deg"] + 90,
+            "camera_distance": brief.camera_distance, "camera_height": brief.camera_height * view["height_scale"],
+            "focal_length": brief.focal_length, "f_stop": brief.f_stop, "use_dof": brief.use_dof}) is None:
         return result
 
     output_path = brief.output_path or "/tmp/product_shot.png"
-    code = _gen_render_code(
-        brief.quality.value, brief.resolution.value,
-        brief.background is BackgroundMode.transparent,
-        output_path, brief.output_format,
-    )
-    if run_step("render_settings", "execute_python", {"code": code}) is None:
-        return result
-    if run_step("compositor", "execute_python",
-                {"code": _gen_compositor_code(brief.bloom, brief.vignette)}) is None:
+    if run_step("render_settings", "product_render_setup", {
+            "quality": brief.quality.value, "resolution": brief.resolution.value,
+            "transparent_bg": brief.background is BackgroundMode.transparent, "output_path": output_path,
+            "output_format": brief.output_format, "bloom": brief.bloom, "vignette": brief.vignette}) is None:
         return result
 
     # 6. Render the still.
@@ -452,26 +376,22 @@ def execute_product_shot(
             return fail(
                 "no render pixels available to compare against the golden "
                 "(render file not on this host and viewport capture returned none)")
-        try:
-            with open(brief.golden_image, "rb") as fh:
-                golden_bytes = fh.read()
-        except OSError as exc:
-            return fail(f"golden image unreadable: {exc}")
-        try:
-            metrics = compare_png_bytes(render_bytes, golden_bytes)
-        except ValueError as exc:
-            return fail(f"image comparison failed: {exc}")
-        result["similarity"] = _jsonable_metrics(metrics)
+        if not os.path.isfile(brief.golden_image):
+            return fail(f"golden image unreadable: {brief.golden_image}")
+        with tempfile.NamedTemporaryFile(suffix=".png") as shot:
+            shot.write(render_bytes)
+            shot.flush()
+            metrics = score_tiered(brief.golden_image, shot.name)
+        if metrics.get("error"):
+            return fail(f"image comparison failed: {metrics['error']}")
+        for ours in ("passed", "tier", "limits", "psnr_passed", "ssim_passed", "color_passed"):
+            metrics.pop(ours)  # the brief's own limits decide here
+        result["similarity"] = metrics
         shortfalls = []
-        psnr = metrics["psnr_db"]
-        if psnr != float("inf") and psnr < brief.min_psnr_db:
-            shortfalls.append(f"PSNR {psnr:.2f} dB < required {brief.min_psnr_db} dB")
+        if metrics["psnr"] < brief.min_psnr_db:
+            shortfalls.append(f"PSNR {metrics['psnr']:.2f} dB < required {brief.min_psnr_db} dB")
         if metrics["ssim"] < brief.min_ssim:
             shortfalls.append(f"SSIM {metrics['ssim']:.4f} < required {brief.min_ssim}")
-        if metrics.get("golden_resampled"):
-            result["whats_off"].append(
-                f"golden size {metrics['golden_size']} != render size "
-                f"{metrics['render_size']}; golden was resampled for comparison")
         if shortfalls:
             return fail("render does not match golden: " + "; ".join(shortfalls))
         result["basis"] = ["render produced", "render audit clean",
@@ -484,17 +404,15 @@ def execute_product_shot(
         ]
         if render_bytes is not None:
             try:
-                w, h, gray = decode_png_gray(render_bytes)
-                result["evidence"]["dimensions"] = [w, h]
-                if gray:
-                    mean = sum(gray) / len(gray)
-                    var = sum((v - mean) ** 2 for v in gray) / len(gray)
-                    if var ** 0.5 < 0.002:
-                        result["whats_off"].append(
-                            "advisory: render is one flat colour — subject "
-                            "missing, unlit, or out of frame (not failing: "
-                            "a white-on-white shot is legitimate)")
-            except ValueError:
+                with Image.open(io.BytesIO(render_bytes)) as picture:
+                    result["evidence"]["dimensions"] = list(picture.size)
+                    flat = max(ImageStat.Stat(picture.convert("RGB")).stddev) < 0.5
+                if flat:
+                    result["whats_off"].append(
+                        "advisory: render is one flat colour — subject "
+                        "missing, unlit, or out of frame (not failing: "
+                        "a white-on-white shot is legitimate)")
+            except OSError:
                 pass
 
     result["verdict"] = "pass"
