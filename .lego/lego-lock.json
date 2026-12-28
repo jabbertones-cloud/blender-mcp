@@ -92,12 +92,14 @@
       "benchmarks": [
         [
           "python3",
-          "tests/benchmark_blender_guides.py"
+          "scripts/donor_bench.py",
+          "score"
         ]
       ],
       "donor_ids": [
         "blenderwright-tools",
-        "dcc-guided"
+        "dcc-guided",
+        "pillow-png-integrity"
       ],
       "mode": "assembly",
       "path": "server/blender_mcp_server.py",
@@ -105,11 +107,15 @@
       "tests": [
         [
           "python3",
-          "-m",
-          "pytest",
-          "tests",
-          "-q",
-          "--disable-warnings"
+          "scripts/live_checks.py",
+          "--only",
+          "wrong_colour"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "perfect_copy"
         ]
       ]
     },
@@ -255,12 +261,14 @@
       "benchmarks": [
         [
           "python3",
-          "tests/benchmark_blender_guides.py"
+          "scripts/donor_bench.py",
+          "score"
         ]
       ],
       "donor_ids": [
         "blenderwright-tools",
-        "dcc-guided"
+        "dcc-guided",
+        "pillow-png-integrity"
       ],
       "mode": "assembly",
       "path": "blender_addon/product_compositor.py",
@@ -268,11 +276,15 @@
       "tests": [
         [
           "python3",
-          "-m",
-          "pytest",
-          "tests",
-          "-q",
-          "--disable-warnings"
+          "scripts/live_checks.py",
+          "--only",
+          "wrong_colour"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "perfect_copy"
         ]
       ]
     },
@@ -338,12 +350,18 @@
           "python3",
           "scripts/donor_bench.py",
           "metals"
+        ],
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "score"
         ]
       ],
       "donor_ids": [
         "blenderwright-tools",
         "dcc-guided",
-        "physically-based"
+        "physically-based",
+        "pillow-png-integrity"
       ],
       "mode": "assembly",
       "path": "blender_addon/quality_handlers.py",
@@ -370,6 +388,18 @@
           "scripts/live_checks.py",
           "--only",
           "pattern"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "wrong_colour"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "perfect_copy"
         ]
       ]
     },
@@ -874,12 +904,18 @@
           "python3",
           "scripts/donor_bench.py",
           "camera"
+        ],
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "score"
         ]
       ],
       "donor_ids": [
         "colmap-camera",
         "infinigen-materials",
-        "physically-based"
+        "physically-based",
+        "pillow-png-integrity"
       ],
       "mode": "assembly",
       "path": "scripts/live_checks.py",
@@ -912,6 +948,18 @@
           "scripts/live_checks.py",
           "--only",
           "camera_of_a_video"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "wrong_colour"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "perfect_copy"
         ]
       ]
     },
@@ -927,11 +975,17 @@
           "python3",
           "scripts/donor_bench.py",
           "camera"
+        ],
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "score"
         ]
       ],
       "donor_ids": [
         "colmap-camera",
-        "physically-based"
+        "physically-based",
+        "pillow-png-integrity"
       ],
       "mode": "assembly",
       "path": "scripts/donor_bench.py",
@@ -964,6 +1018,18 @@
           "scripts/live_checks.py",
           "--only",
           "camera_of_a_video"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "wrong_colour"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "perfect_copy"
         ]
       ]
     },
@@ -1022,6 +1088,96 @@
           "scripts/live_checks.py",
           "--only",
           "camera_of_a_video"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "score"
+        ]
+      ],
+      "donor_ids": [
+        "pillow-png-integrity"
+      ],
+      "mode": "assembly",
+      "path": "server/product_shot.py",
+      "purpose": "Run one packshot through the typed product handlers and score it with the picture score every other tool uses.",
+      "tests": [
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "wrong_colour"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "perfect_copy"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "score"
+        ]
+      ],
+      "donor_ids": [
+        "pillow-png-integrity"
+      ],
+      "mode": "assembly",
+      "path": "scripts/render_score.py",
+      "purpose": "Measure pictures with Pillow.",
+      "tests": [
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "wrong_colour"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "perfect_copy"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "score"
+        ]
+      ],
+      "donor_ids": [
+        "pillow-png-integrity"
+      ],
+      "mode": "assembly",
+      "path": "server/telemetry.py",
+      "purpose": "Write warnings to stderr.",
+      "tests": [
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "wrong_colour"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "perfect_copy"
         ]
       ]
     }

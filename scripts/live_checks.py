@@ -40,11 +40,11 @@ def check(function):
 class Session:
     """One guided MCP server process, spoken to in plain JSON-RPC."""
 
-    def __init__(self, python: str, repo: Path, port: int, env: dict | None = None):
+    def __init__(self, python: str, repo: Path, port: int, env: dict | None = None, entry: str = "blender_mcp_guided.py", wrap: str = "input"):
         self.process = subprocess.Popen(
-            [python, str(repo / "server" / "blender_mcp_guided.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [python, str(repo / "server" / entry)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, cwd=repo, env={**os.environ, "OPENCLAW_PORT": str(port), "BLENDER_PORT": str(port), **(env or {})})
-        self.count, self.last_chars, self.last_images = 0, 0, []
+        self.count, self.last_chars, self.last_images, self.wrap = 0, 0, [], wrap
         self._send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "live-checks", "version": "1"}})
         self._write({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
@@ -64,7 +64,7 @@ class Session:
                 return message.get("result") or {"content": [{"type": "text", "text": json.dumps(message)}]}
 
     def tool(self, name, **arguments):
-        content = self._send("tools/call", {"name": name, "arguments": {"input": arguments}})["content"]
+        content = self._send("tools/call", {"name": name, "arguments": {self.wrap: arguments}})["content"]
         texts = [part["text"] for part in content if part["type"] == "text"]
         self.last_images = [part["data"] for part in content if part["type"] == "image"]
         self.last_chars = sum(map(len, texts))
@@ -436,6 +436,22 @@ def a_perfect_copy_passes_and_a_wrong_one_does_not(lab):
     expect(same.get("verdict") is True, f"An identical render fails its own reference ({same.get('metrics')}): measure SSIM, do not leave it empty.")
     wrong = lab.mcp.run("workflow.reference_score", render_path=bad)
     expect(wrong.get("verdict") is False and wrong["metrics"]["furthest_regions"], "A wrong render passed, or the result does not say where it differs.")
+
+
+@check
+def a_product_in_the_wrong_colour_is_caught(lab):
+    full = Session(lab.options.server_python, lab.options.repo, lab.options.port, env={"BLENDER_PRODUCT_SHOT_FAILURE_LOG": lab.path("failures.jsonl")},
+                   entry="blender_mcp_server.py", wrap="params")
+    try:
+        brief = {"subject": "Cube", "quality": "fast", "resolution": "720p", "shadow_catcher": False, "min_psnr_db": 28}
+        shots = {}
+        for name, color in (("approved", [0.8, 0.1, 0.1]), ("same", [0.8, 0.1, 0.1]), ("wrong", [0.1, 0.355, 0.1])):
+            golden = {} if name == "approved" else {"golden_image": lab.path("approved.png")}
+            shots[name] = full.tool("blender_product_shot", **brief, material_preset="matte_plastic", color_override=color, output_path=lab.path(f"{name}.png"), **golden).get("data") or {}
+    finally:
+        full.close()
+    expect(shots["same"].get("verdict") == "pass", f"The same shot twice does not match itself: {shots['same'].get('whats_off')}")
+    expect(shots["wrong"].get("verdict") == "fail" and "PSNR" in str(shots["wrong"]["whats_off"]), f"A green product passes for a red one ({shots['wrong'].get('similarity')}): compare colour, not only brightness.")
 
 
 @check

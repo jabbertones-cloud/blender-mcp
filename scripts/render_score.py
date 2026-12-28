@@ -36,7 +36,7 @@ def _load_pair(ref_path: str, render_path: str) -> tuple[Image.Image, Image.Imag
 def _block_ssim(a: Image.Image, b: Image.Image) -> float:
     """Mean SSIM of luma over half-overlapping 8x8 windows."""
     width, height = a.size
-    pa, pb = list(a.convert("L").getdata()), list(b.convert("L").getdata())
+    pa, pb = a.convert("L").tobytes(), b.convert("L").tobytes()
     c1, c2, total, count = (0.01 * 255) ** 2, (0.03 * 255) ** 2, 0.0, 0
     n = BLOCK * BLOCK
     for y in range(0, height - BLOCK + 1, BLOCK // 2):

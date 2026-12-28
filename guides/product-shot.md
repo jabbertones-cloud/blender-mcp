@@ -89,7 +89,7 @@ balanced Cycles at 1080p.
 { "verdict": "pass", "subject": "Bottle",
   "render": {"path": "/tmp/product_shot.png", "resolution": "1920x1080", "engine": "CYCLES"},
   "audit": {"score": 92, "failed": 0, "failed_checks": []},
-  "similarity": {"ssim": 0.97, "psnr_db": 34.1},
+  "similarity": {"ssim": 0.97, "psnr": 34.1, "color_difference": 0.01},
   "basis": ["render produced", "render audit clean", "golden-image PSNR/SSIM above thresholds"],
   "whats_off": [] }
 ```
@@ -98,7 +98,9 @@ balanced Cycles at 1080p.
   itself is unverified"* — settings and existence were proven, the look was
   not. Do not report that as "looks right."
 - `whats_off` mixes hard failures (the reason for `fail`) with advisories
-  (flat-colour render, audit warnings, golden resampled to a different size).
+  (flat-colour render, audit warnings).
+- A picture is compared in colour, so the wrong hue fails even when the shape
+  is right. `furthest_regions` says where it differs most.
   Advisories never flip a verdict; they are the tool noticing things.
 - Audit *warnings* (denoising off, colour management) are advisory. Audit
   *failures* (wrong engine, below sample floor, DOF required but off) fail
@@ -116,7 +118,7 @@ balanced Cycles at 1080p.
    change, rig change, Blender version) fail with the numbers attached.
 
 Threshold sense: same scene, same build re-rendered → PSNR 40+, SSIM 0.99.
-Lighting nudge → PSNR ~25–35. Different product pose → below 20. The
+Lighting nudge → PSNR ~25–35. Wrong colour of the product → below 25. Different product pose → below 20. The
 defaults (30 dB / 0.90) catch real drift without crying over denoiser noise.
 At `quality="fast"` (128 samples), expect PSNR noise around the threshold —
 approve goldens at the quality you will ship.

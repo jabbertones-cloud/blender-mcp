@@ -20,7 +20,9 @@ def configure_product_compositor(scene, bloom=True, vignette=True):
         tree.nodes.clear()
         output = tree.nodes.new("CompositorNodeComposite")
     if hasattr(scene.render, "use_compositing"):
-        scene.render.use_compositing = True
+        scene.render.use_compositing = bool(bloom or vignette)
+    if bpy.app.background and hasattr(scene.render, "compositor_device"):
+        scene.render.compositor_device = "CPU"  # a machine without a screen may have no GPU driver, and Blender then stops dead
     image = tree.nodes.new("CompositorNodeRLayers").outputs["Image"]
     if bloom:
         image = add_glare(tree, image, modern)
