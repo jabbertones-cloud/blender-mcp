@@ -119,10 +119,3 @@ def correct(metrics: dict) -> dict:
                           f"then object positions with scene.modify_object."}
     return {"next_key": "scene.set_material", "reason": "color", "metrics": metrics,
             "advice": f"Shapes line up but colours differ, most in: {where}. Compare reference_rgb with render_rgb there."}
-
-
-def camera_solve(args: dict | None = None) -> dict:
-    plate = str((args or {}).get("path") or get_state()["paths"].get("motion_plate") or "")
-    if any(plate.lower().endswith(ext) for ext in _VIDEO_EXT):
-        return {"status": "unsupported", "blocking_reason": "libmv_required", "camera": None}
-    return {"status": "unsupported", "blocking_reason": "still_unsolved", "camera": None}

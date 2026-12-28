@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -26,6 +27,7 @@ import threading
 import time
 
 import bpy
+from mathutils import Vector
 
 CHECKS = []
 
@@ -128,6 +130,51 @@ def track(name, frames):
 def expect(condition, fix):
     if not condition:
         raise AssertionError(fix)
+
+
+def film_with_a_known_camera(clip, still, last):
+    """Render a clip of a moving camera, and one of a camera that stands still. Returns where the first one stood in each frame."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    spots = bpy.data.materials.new("Spots")
+    spots.use_nodes = True
+    nodes, links = spots.node_tree.nodes, spots.node_tree.links
+    cells, where = nodes.new("ShaderNodeTexVoronoi"), nodes.new("ShaderNodeNewGeometry")
+    cells.inputs["Scale"].default_value = 7
+    links.new(where.outputs["Position"], cells.inputs["Vector"])
+    links.new(cells.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
+    bpy.ops.mesh.primitive_plane_add(size=14)
+    for i in range(5):
+        bpy.ops.mesh.primitive_cube_add(size=1, location=(i * 1.3 - 2.6, (i * 7) % 3 - 0.5, 0.5), rotation=(0, 0, i))
+    for obj in scene.objects:
+        obj.data.materials.append(spots)
+    scene.world = bpy.data.worlds.new("Day")
+    scene.world.use_nodes = True
+    next(n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND").inputs["Color"].default_value = (1, 1, 1, 1)
+    camera = bpy.data.objects.new("Truth", bpy.data.cameras.new("Truth"))
+    scene.collection.objects.link(camera)
+    scene.camera, camera.data.lens = camera, 32
+    path = []
+    for frame in range(1, last + 1):
+        t = (frame - 1) / (last - 1)
+        camera.location = (-2.5 + 3.5 * t, -6 + t * t, 1.6 + 0.8 * t)
+        camera.rotation_euler = (Vector((0, 0.5, 0.4)) - camera.location).to_track_quat("-Z", "Y").to_euler()
+        camera.keyframe_insert("location", frame=frame)
+        camera.keyframe_insert("rotation_euler", frame=frame)
+        path.append(camera.location.copy())
+    render = scene.render
+    render.engine, scene.cycles.samples, scene.cycles.use_denoising = "CYCLES", 4, False
+    render.resolution_x, render.resolution_y, scene.frame_end = 640, 360, last
+    if hasattr(render.image_settings, "media_type"):
+        render.image_settings.media_type = "VIDEO"
+    render.image_settings.file_format = "FFMPEG"
+    render.ffmpeg.format, render.ffmpeg.codec, render.ffmpeg.constant_rate_factor = "MPEG4", "H264", "HIGH"
+    render.filepath = clip
+    bpy.ops.render.render(animation=True)
+    camera.animation_data_clear()
+    render.filepath, scene.frame_end = still, 6
+    bpy.ops.render.render(animation=True)
+    return path
 
 
 # ── Calls that said "ok" and did nothing ────────────────────────────────────
@@ -402,6 +449,25 @@ def a_still_video_does_not_pass_as_motion(lab):
     frozen = lab.mcp.run("workflow.reference_score_sequence", frames=[reference[0]] * 4, reference_frames=reference, allow_unsolved=True)
     expect(moving.get("passed") is True, f"An identical animation fails: {moving.get('error') or moving.get('worst')}.")
     expect(frozen.get("passed") is False and frozen.get("motion_ratio") == 0, "A frozen animation is not caught: compare frame by frame.")
+
+
+@check
+def camera_of_a_video_is_copied(lab):
+    """Film a scene with a known camera, hand over only the clip, and compare the camera that comes back with the one that filmed it."""
+    clip, still, last = lab.path("clip.mp4"), lab.path("still.mp4"), 20
+
+    truth = lab.blender(lambda: film_with_a_known_camera(clip, still, last))
+    result = lab.mcp.run("workflow.reference_camera_solve", path=clip, camera_height=sum(p.z for p in truth) / last)
+    expect(result.get("status") == "ok" and result["solved_frames"] == last, f"No camera from the clip: {result.get('error') or result}")
+    expect(abs(result["lens_mm"] - 32) < 1, f"The clip was filmed at 32 mm; the answer is {result['lens_mm']} mm.")
+    found = [Vector(p) for p in lab.blender(lambda: track("SolvedCamera", range(1, last + 1)))]
+    stretch = (truth[-1] - truth[0]).length / (found[-1] - found[0]).length
+    worst = max(abs((truth[a] - truth[b]).length - stretch * (found[a] - found[b]).length) for a in range(last) for b in range(a))
+    expect(worst < 0.05 and 0.97 < stretch < 1.03, f"The copied path is up to {worst:.3f} m off over 3.7 m, and must be stretched {stretch:.2f} times.")
+    expect(result["floor_found"] and abs(found[0].z - truth[0].z) < 0.05 and abs(found[-1].z - truth[-1].z) < 0.05,
+           f"The floor is not at height 0: the camera went from {found[0].z:.2f} to {found[-1].z:.2f} m, not {truth[0].z:.2f} to {truth[-1].z:.2f}.")
+    refused = lab.mcp.run("workflow.reference_camera_solve", path=still)
+    expect("travels" in str(refused.get("error")), f"A clip from a camera that stands still must say why it cannot be solved, not {refused}.")
 
 
 @check

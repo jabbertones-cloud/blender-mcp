@@ -665,43 +665,6 @@ __result__ = configure_product_compositor(bpy.context.scene, {bool(bloom)}, {boo
 """
 
 
-def _gen_libmv_solve_code(clip_path: str) -> str:
-    path = json.dumps(clip_path)
-    return f"""
-import bpy
-__result__ = {{"error": "libmv solve did not complete"}}
-clip = None
-try:
-    if not hasattr(bpy.ops, "clip"):
-        __result__ = {{"status": "blocked", "blocking_reason": "no_clip_editor"}}
-    else:
-        bpy.ops.clip.open(directory="", files=[{{"name": {path}}}])
-        clip = bpy.data.movieclips[-1] if bpy.data.movieclips else None
-        if clip is None:
-            __result__ = {{"status": "blocked", "blocking_reason": "clip_load_failed"}}
-        else:
-            bpy.context.area.type = "CLIP_EDITOR" if bpy.context.area else bpy.context.area
-            bpy.ops.clip.detect_features()
-            bpy.ops.clip.track_markers(backwards=False, sequence=True)
-            bpy.ops.clip.solve_camera()
-            rec = clip.tracking.reconstruction
-            __result__ = {{
-                "status": "ok",
-                "loaded": True,
-                "clip": clip.name,
-                "is_valid": bool(getattr(rec, "is_valid", False)),
-                "average_error": float(getattr(rec, "average_error", 0.0) or 0.0),
-                "tracks": len(clip.tracking.tracks),
-            }}
-except Exception as exc:
-    msg = str(exc)
-    if "CLIP_EDITOR" in msg or "context is incorrect" in msg.lower():
-        __result__ = {{"status": "blocked", "blocking_reason": "no_clip_editor", "error": msg}}
-    else:
-        __result__ = {{"error": msg}}
-"""
-
-
 def _gen_auto_weights_code(mesh_name: str) -> str:
     name = json.dumps(mesh_name)
     return f"""

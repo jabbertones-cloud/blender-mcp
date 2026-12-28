@@ -115,7 +115,7 @@ _RULES = (
         "workflow.reference_camera_solve",
         137.0,
         ["complete camera-solve intent"],
-        lambda t: any(x in t for x in ("solve camera", "camera solve", "libmv")),
+        lambda t: any(x in t for x in ("solve camera", "solve the camera", "camera solve", "track the camera", "camera track", "match move", "matchmove", "copy the camera", "libmv")),
         False,
     ),
     (
