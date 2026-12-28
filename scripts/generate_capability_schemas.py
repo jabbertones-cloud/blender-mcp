@@ -103,6 +103,9 @@ def build_schemas() -> dict[str, dict[str, Any]]:
         },
         "scene.manage": _model_schema(main.SceneInput),
         "scene.context": dict(NO_ARGS),
+        "scene.health": dict(NO_ARGS),
+        "scene.human_activity": {"additionalProperties": False, "properties": {}, "type": "object"},
+        "scene.diagnostics": dict(NO_ARGS),
         "scene.inspect": {
             "type": "object",
             "properties": {

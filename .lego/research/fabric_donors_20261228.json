@@ -1,0 +1,31 @@
+{
+  "assessment": {
+    "gaps": [],
+    "limitations": [
+      "Fabric read the licence of Infinigen only. It did not recognise the licence files of physically-based-api and COLMAP; CC0-1.0 was read in the pinned README and repository, BSD-3-Clause in the package metadata of pycolmap 4.2.1.",
+      "Two documents did not resolve in Fabric: Infinigen table_wood.py timed out, COLMAP COPYING.txt is not at that path. table_wood.py was read directly in a clone at the pinned commit.",
+      "imageio-ffmpeg was named in the search but not pulled by the job (its limit was reached). Its source and licence were read directly.",
+      "The Unloopr scan of the donor files did not run in the job (route not configured), and NotebookLM was not configured. Fabric found the files by search; it measured nothing. The scores are from this repository's own runs."
+    ],
+    "relevant": true,
+    "sufficient": true
+  },
+  "evidence": "Research Fabric job 662a57d2-1c6f-4e1b-83aa-bc09002089fc (December 28, 2026) succeeded: 10 relevant candidates of 22, donorVerification.action clean, 8 of 8 repositories alive and none archived. It bound Infinigen, physically-based-api and COLMAP to the exact commits below, last pushed December 9, 22 and 28, 2026.",
+  "job_id": "662a57d2-1c6f-4e1b-83aa-bc09002089fc",
+  "lane": "fabric",
+  "mode": "research_job",
+  "project": "blender-mcp",
+  "query": "Source-pinned donors for Blender MCP: princeton-vl/infinigen wood, marble and concrete shader generators (BSD-3-Clause), AntonPalmqvist/physically-based-api measured material values (CC0-1.0), colmap/colmap pycolmap incremental_mapping camera solve from video frames (BSD-3-Clause), imageio/imageio-ffmpeg frame extraction (BSD-2-Clause)",
+  "result": {
+    "status": "succeeded",
+    "sufficiency": {
+      "relevantCandidates": 10,
+      "sufficient": true
+    }
+  },
+  "source_refs": [
+    "https://github.com/princeton-vl/infinigen/blob/3a33ea7191a9cece395eb572ee6136643b3c2a80/LICENSE",
+    "https://github.com/AntonPalmqvist/physically-based-api/blob/7fc6971e2b48141b257159de4cb3885458e0d1f4/README.md",
+    "https://github.com/colmap/colmap/blob/1ed9d446cf5ee957b38515adc03089d4993be518/src/colmap/controllers/feature_extraction.cc"
+  ]
+}

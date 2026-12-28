@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict
 from server.capability_registry import registry, Capability
 from server.product_animation_tools import (
     LIGHTING_DEFS,
-    MATERIAL_DEFS,
+    material_values,
     _gen_libmv_solve_code,
     _gen_auto_weights_code,
 )
@@ -155,10 +155,8 @@ def _scene_delta(before: dict, after: dict) -> dict:
 def _material_arguments(args: dict) -> dict:
     """Turn a preset name into the numbers the Blender handler sets; overrides win over the preset."""
     preset = args.get("preset")
-    if preset not in MATERIAL_DEFS:
-        raise ValueError(f"Unknown material preset '{preset}'. Use one of: {', '.join(sorted(MATERIAL_DEFS))}.")
     values = {"color": None, "metallic": 0.0, "roughness": 0.5, "transmission": 0.0, "ior": 1.5,
-              "coat_weight": 0.0, "coat_roughness": 0.03, "subsurface": 0.0, **MATERIAL_DEFS[preset]}
+              "coat_weight": 0.0, "coat_roughness": 0.03, "subsurface": 0.0, "specular_tint": [1.0] * 4, **material_values(preset)}
     if args.get("color_override"):
         values["color"] = args["color_override"]
     if args.get("roughness_override") is not None:

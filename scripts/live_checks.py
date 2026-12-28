@@ -144,6 +144,43 @@ def material_presets_differ(lab):
 
 
 @check
+def metals_have_measured_colours(lab):
+    """Reflectance measured by Johnson & Christy and by McPeak (refractiveindex.info), as linear sRGB. Not the table the MCP reads."""
+    measured = {"gold": (1.0, 0.76, 0.35), "copper": (1.0, 0.66, 0.54), "polished_chrome": (0.60, 0.60, 0.60), "Silver": (0.99, 0.99, 0.98)}
+    for preset, want in measured.items():
+        result = lab.mcp.run("product.material", object_name="Cube", preset=preset)
+        got = lab.blender(lambda: tuple(principled("Cube").inputs["Base Color"].default_value[:3]))
+        expect(max(abs(a - b) for a, b in zip(got, want)) < 0.12, f"{preset} is {[round(v, 2) for v in got]}, measured {want} ({result.get('error')}): "
+                                                                  "take it from config/measured-materials.json.")
+    lab.mcp.run("product.material", object_name="Cube", preset="Chromium", add_imperfections=True)
+    edge = lab.blender(lambda: principled("Cube").inputs["Specular Tint"].default_value[0])
+    expect(edge < 0.9, f"The measured edge colour never reached Blender (tint {edge}): set it in quality_handlers.handle_product_material.")
+
+
+@check
+def procedural_materials_show(lab):
+    for preset in ("wood", "marble", "concrete", "fabric", "metal"):
+        result = lab.mcp.run("material.procedural", object_name="Cube", preset=preset, color1=[0.5, 0.3, 0.1], roughness=0.4)
+        name, slots = lab.blender(lambda: (bpy.data.objects["Cube"].active_material.name, len(bpy.data.objects["Cube"].material_slots)))
+        expect(name == (result.get("result") or {}).get("material") and slots == 1, f"{preset}: the cube still shows '{name}' in {slots} slots ({result.get('error')}): put the new material in the first slot.")
+    missing = lab.mcp.run("material.procedural", object_name="Nobody", preset="wood")
+    expect(missing.get("error"), "Said ok for an object that does not exist.")
+
+
+@check
+def procedural_pattern_fits_the_object(lab):
+    def scale():
+        tree = bpy.data.objects["Cube"].active_material.node_tree
+        return tree.nodes["Placement"].inputs["Scale"].default_value[0]
+    lab.mcp.run("material.procedural", object_name="Cube", preset="wood")
+    big = lab.blender(scale)
+    lab.blender(lambda: [setattr(v, "co", v.co * 0.05) for v in bpy.data.objects["Cube"].data.vertices] and bpy.data.objects["Cube"].data.update())
+    lab.mcp.run("material.procedural", object_name="Cube", preset="wood")
+    small = lab.blender(scale)
+    expect(abs(small / big - 20) < 0.5, f"The grain does not shrink with the object ({big:.2f}, then {small:.2f}), so a small product looks plain.")
+
+
+@check
 def camera_styles_move(lab):
     for style in ("turntable", "hero_reveal", "detail_orbit"):
         lab.mcp.run("product.camera", style=style, target_object="Cube", frames=24)

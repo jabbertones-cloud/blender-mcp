@@ -2470,28 +2470,6 @@
         "title": "LightingRigPreset",
         "type": "string"
       },
-      "ProductMaterialPreset": {
-        "enum": [
-          "glossy_plastic",
-          "matte_plastic",
-          "brushed_aluminum",
-          "polished_chrome",
-          "gold",
-          "rose_gold",
-          "copper",
-          "clear_glass",
-          "frosted_glass",
-          "tinted_glass",
-          "ceramic_glazed",
-          "rubber_matte",
-          "fabric_cotton",
-          "leather",
-          "silk_satin",
-          "white_product"
-        ],
-        "title": "ProductMaterialPreset",
-        "type": "string"
-      },
       "RenderQuality": {
         "enum": [
           "fast",
@@ -2592,14 +2570,15 @@
       "material": {
         "anyOf": [
           {
-            "$ref": "#/$defs/ProductMaterialPreset"
+            "type": "string"
           },
           {
             "type": "null"
           }
         ],
         "default": null,
-        "description": "Material preset to apply (skip to keep existing)"
+        "description": "Skip to keep the existing one. One of glossy_plastic, matte_plastic, brushed_aluminum, polished_chrome, gold, rose_gold, copper, clear_glass, frosted_glass, tinted_glass, ceramic_glazed, rubber_matte, fabric_cotton, leather, silk_satin, white_product, or a measured real material such as Silver, Titanium, Brass, Stainless Steel, Platinum, Car Paint, Porcelain, Ice, Diamond, Pearl, Tire, Skin III or Concrete. A wrong name lists all of them.",
+        "title": "Material"
       },
       "object_name": {
         "description": "Name of the product object in the scene",
@@ -2902,30 +2881,6 @@
     "type": "object"
   },
   "product.material": {
-    "$defs": {
-      "ProductMaterialPreset": {
-        "enum": [
-          "glossy_plastic",
-          "matte_plastic",
-          "brushed_aluminum",
-          "polished_chrome",
-          "gold",
-          "rose_gold",
-          "copper",
-          "clear_glass",
-          "frosted_glass",
-          "tinted_glass",
-          "ceramic_glazed",
-          "rubber_matte",
-          "fabric_cotton",
-          "leather",
-          "silk_satin",
-          "white_product"
-        ],
-        "title": "ProductMaterialPreset",
-        "type": "string"
-      }
-    },
     "description": "Apply a professional product material to an object.",
     "properties": {
       "add_imperfections": {
@@ -2969,8 +2924,9 @@
         "type": "string"
       },
       "preset": {
-        "$ref": "#/$defs/ProductMaterialPreset",
-        "description": "Material preset"
+        "description": "One of glossy_plastic, matte_plastic, brushed_aluminum, polished_chrome, gold, rose_gold, copper, clear_glass, frosted_glass, tinted_glass, ceramic_glazed, rubber_matte, fabric_cotton, leather, silk_satin, white_product, or a measured real material such as Silver, Titanium, Brass, Stainless Steel, Platinum, Car Paint, Porcelain, Ice, Diamond, Pearl, Tire, Skin III or Concrete. A wrong name lists all of them.",
+        "title": "Preset",
+        "type": "string"
       },
       "roughness_override": {
         "anyOf": [

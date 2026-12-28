@@ -2905,11 +2905,59 @@ def handle_force_field(params):
     return {"field": field.name, "type": field_type, "strength": strength}
 
 
+_INFINIGEN = {"wood": 2.0, "marble": 3.0, "concrete": 20.0}  # preset: the 'scale' that shows the pattern as its authors made it
+
+
+def _infinigen_material(preset, name, obj, params):
+    """Princeton Infinigen's node tree for this preset, from the library beside this file. scripts/bake_infinigen_materials.py made it."""
+    library = os.path.join(os.path.dirname(os.path.abspath(__file__)), "infinigen_materials.blend")
+    if not os.path.isfile(library):
+        raise FileNotFoundError("infinigen_materials.blend is not beside the add-on. Run ./setup.sh or ./install_addon.sh again.")
+    with bpy.data.libraries.load(library, link=False) as (_, wanted):
+        wanted.materials = [f"infinigen_{preset}"]
+    mat = wanted.materials[0]
+    mat.name, mat.use_fake_user = name, False
+    tree = mat.node_tree
+    group = next((n for n in tree.nodes if n.type == "GROUP"), None)
+    inner = group.node_tree if group else tree
+    # The pattern suits something about a metre wide, so fit it to the object, whatever its size.
+    size = max((max(c[i] for c in obj.bound_box) - min(c[i] for c in obj.bound_box) for i in range(3)), default=1) if obj else 1
+    inner.nodes["Placement"].inputs["Scale"].default_value = [params.get("scale", _INFINIGEN[preset]) / _INFINIGEN[preset] / (size or 1)] * 3
+    for node, value in (("Color 1", params.get("color1", params.get("color"))), ("Color 2", params.get("color2"))):
+        if value is not None and node in tree.nodes:
+            tree.nodes[node].outputs[0].default_value = (*value[:3], 1)
+    if params.get("roughness") is not None:
+        socket_ = (group or next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")).inputs["Roughness"]
+        for link in list(socket_.links):
+            tree.links.remove(link)
+        socket_.default_value = params["roughness"]
+    return mat
+
+
+def _show_material(obj, mat):
+    """In the first slot: a material added after one that is already there is never seen."""
+    if obj is None:
+        return
+    if obj.material_slots:
+        obj.material_slots[0].material = mat
+    else:
+        obj.data.materials.append(mat)
+
+
 def handle_procedural_material(params):
     """Create VFX-grade procedural materials — wood, marble, metal, glass, etc."""
+    params = {**params, **{k: (*params[k][:3], 1.0) for k in ("color", "color1", "color2", "emission_color") if params.get(k) is not None}}
     preset = params.get("preset", "marble").lower()
     obj_name = params.get("object_name")
     mat_name = params.get("name", f"Proc_{preset.title()}")
+
+    obj = bpy.data.objects.get(obj_name) if obj_name else None
+    if obj_name and not hasattr(getattr(obj, "data", None), "materials"):
+        return {"error": f"No object named '{obj_name}' that can hold a material. Nothing was made. Close names: {_closest(obj_name, bpy.data.objects.keys())}."}
+    if preset in _INFINIGEN:
+        mat = _infinigen_material(preset, mat_name, obj, params)
+        _show_material(obj, mat)
+        return {"material": mat.name, "preset": preset, "source": "Infinigen (BSD-3-Clause)"}
 
     mat = bpy.data.materials.new(name=mat_name)
     mat.use_nodes = True
@@ -2929,47 +2977,7 @@ def handle_procedural_material(params):
     mapping.location = (-400, 0)
     links.new(tex_coord.outputs["Generated"], mapping.inputs["Vector"])
 
-    if preset == "marble":
-        noise = nodes.new("ShaderNodeTexNoise")
-        noise.location = (-200, 100)
-        noise.inputs["Scale"].default_value = params.get("scale", 3.0)
-        noise.inputs["Detail"].default_value = 16
-        noise.inputs["Distortion"].default_value = 8
-        links.new(mapping.outputs["Vector"], noise.inputs["Vector"])
-        ramp = nodes.new("ShaderNodeValToRGB")
-        ramp.location = (0, 100)
-        ramp.color_ramp.elements[0].color = params.get("color1", [0.95, 0.95, 0.95, 1])
-        ramp.color_ramp.elements[1].color = params.get("color2", [0.2, 0.2, 0.25, 1])
-        links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
-        links.new(ramp.outputs["Color"], principled.inputs["Base Color"])
-        principled.inputs["Roughness"].default_value = 0.15
-        principled.inputs["Specular IOR Level"].default_value = 0.5
-
-    elif preset == "wood":
-        noise = nodes.new("ShaderNodeTexNoise")
-        noise.location = (-200, 100)
-        noise.inputs["Scale"].default_value = params.get("scale", 2.0)
-        noise.inputs["Detail"].default_value = 6
-        noise.inputs["Distortion"].default_value = 2
-        links.new(mapping.outputs["Vector"], noise.inputs["Vector"])
-        wave = nodes.new("ShaderNodeTexWave")
-        wave.location = (-200, -100)
-        wave.inputs["Scale"].default_value = 8
-        wave.wave_type = "RINGS"
-        links.new(mapping.outputs["Vector"], wave.inputs["Vector"])
-        mix = nodes.new("ShaderNodeMix")
-        mix.location = (0, 0)
-        mix.data_type = "RGBA"
-        links.new(noise.outputs["Fac"], mix.inputs["Factor"])
-        ramp = nodes.new("ShaderNodeValToRGB")
-        ramp.location = (100, -50)
-        ramp.color_ramp.elements[0].color = params.get("color1", [0.35, 0.18, 0.06, 1])
-        ramp.color_ramp.elements[1].color = params.get("color2", [0.55, 0.3, 0.12, 1])
-        links.new(wave.outputs["Color"], ramp.inputs["Fac"])
-        links.new(ramp.outputs["Color"], principled.inputs["Base Color"])
-        principled.inputs["Roughness"].default_value = 0.5
-
-    elif preset == "metal":
+    if preset == "metal":
         principled.inputs["Base Color"].default_value = params.get("color", [0.8, 0.8, 0.85, 1])
         principled.inputs["Metallic"].default_value = 1.0
         principled.inputs["Roughness"].default_value = params.get("roughness", 0.2)
@@ -2995,25 +3003,6 @@ def handle_procedural_material(params):
         principled.inputs["Emission Color"].default_value = params.get("emission_color", [1, 0.5, 0, 1])
         principled.inputs["Emission Strength"].default_value = params.get("emission_strength", 10.0)
 
-    elif preset == "concrete":
-        noise1 = nodes.new("ShaderNodeTexNoise")
-        noise1.location = (-200, 100)
-        noise1.inputs["Scale"].default_value = params.get("scale", 20)
-        noise1.inputs["Detail"].default_value = 10
-        links.new(mapping.outputs["Vector"], noise1.inputs["Vector"])
-        ramp = nodes.new("ShaderNodeValToRGB")
-        ramp.location = (0, 100)
-        ramp.color_ramp.elements[0].color = [0.55, 0.53, 0.5, 1]
-        ramp.color_ramp.elements[1].color = [0.7, 0.68, 0.65, 1]
-        links.new(noise1.outputs["Fac"], ramp.inputs["Fac"])
-        links.new(ramp.outputs["Color"], principled.inputs["Base Color"])
-        principled.inputs["Roughness"].default_value = 0.85
-        bump = nodes.new("ShaderNodeBump")
-        bump.location = (100, -100)
-        bump.inputs["Strength"].default_value = 0.3
-        links.new(noise1.outputs["Fac"], bump.inputs["Height"])
-        links.new(bump.outputs["Normal"], principled.inputs["Normal"])
-
     elif preset == "fabric":
         wave = nodes.new("ShaderNodeTexWave")
         wave.location = (-200, 100)
@@ -3027,7 +3016,7 @@ def handle_procedural_material(params):
         ramp.color_ramp.elements[1].color = params.get("color2", [0.15, 0.25, 0.55, 1])
         links.new(wave.outputs["Color"], ramp.inputs["Fac"])
         links.new(ramp.outputs["Color"], principled.inputs["Base Color"])
-        principled.inputs["Roughness"].default_value = 0.9
+        principled.inputs["Roughness"].default_value = params.get("roughness", 0.9)
         principled.inputs["Sheen Weight"].default_value = 0.5
 
     elif preset == "volume_fog":
@@ -3038,7 +3027,7 @@ def handle_procedural_material(params):
         vol_scatter = nodes.new("ShaderNodeVolumeScatter")
         vol_scatter.location = (200, 0)
         vol_scatter.inputs["Density"].default_value = params.get("density", 0.05)
-        vol_scatter.inputs["Color"].default_value = params.get("color", [0.9, 0.9, 1.0, 1])[:3] + [1]
+        vol_scatter.inputs["Color"].default_value = params.get("color", [0.9, 0.9, 1.0, 1])
         links.new(vol_scatter.outputs["Volume"], output.inputs["Volume"])
 
     elif preset == "volume_fire":
@@ -3052,7 +3041,7 @@ def handle_procedural_material(params):
         vol_absorb.inputs["Color"].default_value = [1, 0.2, 0, 1]
         emission = nodes.new("ShaderNodeEmission")
         emission.location = (200, 100)
-        emission.inputs["Color"].default_value = params.get("color", [1, 0.5, 0, 1])[:3] + [1]
+        emission.inputs["Color"].default_value = params.get("color", [1, 0.5, 0, 1])
         emission.inputs["Strength"].default_value = params.get("emission_strength", 20.0)
         add_shader = nodes.new("ShaderNodeAddShader")
         add_shader.location = (400, 0)
@@ -3063,12 +3052,7 @@ def handle_procedural_material(params):
     else:
         return {"error": f"Unknown preset: {preset}. Available: marble, wood, metal, glass, emissive, concrete, fabric, volume_fog, volume_fire"}
 
-    if obj_name:
-        obj = bpy.data.objects.get(obj_name)
-        if obj:
-            if obj.data and hasattr(obj.data, "materials"):
-                obj.data.materials.append(mat)
-
+    _show_material(obj, mat)
     return {"material": mat.name, "preset": preset}
 
 

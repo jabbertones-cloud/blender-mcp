@@ -476,6 +476,8 @@ def handle_product_material(params):
         _set_bsdf_input(bsdf, "Transmission Weight", params["transmission"], "Transmission")
     if "ior" in params:
         bsdf.inputs["IOR"].default_value = params["ior"]
+    if "specular_tint" in params:  # the colour a metal keeps at grazing angles
+        bsdf.inputs["Specular Tint"].default_value = params["specular_tint"]
     if "coat_weight" in params:
         _set_bsdf_input(bsdf, "Coat Weight", params["coat_weight"])
     if "coat_roughness" in params:
@@ -493,7 +495,7 @@ def handle_product_material(params):
         fp_s = nodes.new("ShaderNodeMath")
         fp_s.location = (-400, 100)
         fp_s.operation = "MULTIPLY"
-        fp_s.inputs[1].default_value = 0.5
+        fp_s.inputs[1].default_value = 0.06  # half a point more roughness would turn chrome into plaster
         fp_a = nodes.new("ShaderNodeMath")
         fp_a.location = (-200, 100)
         fp_a.operation = "ADD"
