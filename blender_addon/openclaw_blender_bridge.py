@@ -3551,32 +3551,35 @@ def handle_advanced_animation(params):
         scene.frame_start = 1
         scene.frame_end = frames
 
+        if target_name and target_name not in bpy.data.objects:
+            return {"error": f"Target object '{target_name}' not found"}
+
         # Create camera on circular path
         bpy.ops.object.camera_add(location=(radius, 0, height))
         cam = bpy.context.active_object
         cam.name = "TurntableCam"
         scene.camera = cam
 
-        # Track to target
+        # The camera hangs off an empty in the middle of the target and looks at it.
+        centre = (0, 0, 0)
         if target_name:
-            target = bpy.data.objects.get(target_name)
-            if target:
-                constraint = cam.constraints.new(type="TRACK_TO")
-                constraint.target = target
-                constraint.track_axis = "TRACK_NEGATIVE_Z"
-                constraint.up_axis = "UP_Y"
-
-        # Create empty at center for orbit
-        bpy.ops.object.empty_add(location=(0, 0, 0))
+            target = bpy.data.objects[target_name]
+            bpy.context.view_layer.update()
+            centre = sum((target.matrix_world @ Vector(c) for c in target.bound_box), Vector()) / 8
+        bpy.ops.object.empty_add(location=centre)
         pivot = bpy.context.active_object
         pivot.name = "TurntablePivot"
         cam.parent = pivot
+        constraint = cam.constraints.new(type="TRACK_TO")
+        constraint.target = pivot
+        constraint.track_axis = "TRACK_NEGATIVE_Z"
+        constraint.up_axis = "UP_Y"
 
         # Animate rotation
         pivot.rotation_euler = (0, 0, 0)
         pivot.keyframe_insert(data_path="rotation_euler", frame=1)
         pivot.rotation_euler = (0, 0, math.radians(360))
-        pivot.keyframe_insert(data_path="rotation_euler", frame=frames)
+        pivot.keyframe_insert(data_path="rotation_euler", frame=frames + 1)  # one step past the end, so the loop has no doubled frame
 
         # Constant speed. Reads both legacy (4.x) and layered (5.x) actions.
         for fc in _get_action_fcurves(pivot.animation_data.action):
@@ -3644,22 +3647,18 @@ def handle_advanced_animation(params):
         base_z = obj.location[2]
         frame = 1
 
+        obj.keyframe_insert(data_path="location", index=2, frame=frame)
         for b in range(bounces):
-            bounce_height = height * (0.6 ** b)  # Decay factor
-
-            # At ground
-            obj.location[2] = base_z
-            obj.keyframe_insert(data_path="location", index=2, frame=frame)
-
-            # At peak
-            frame += frames_per_bounce // 2
-            obj.location[2] = base_z + bounce_height
-            obj.keyframe_insert(data_path="location", index=2, frame=frame)
-
-            # Back at ground
-            frame += frames_per_bounce // 2
-            obj.location[2] = base_z
-            obj.keyframe_insert(data_path="location", index=2, frame=frame)
+            share = 0.6 ** b  # each bounce reaches 60% of the last, and a lower one is over sooner: time goes with the square root
+            half = max(1, round(frames_per_bounce / 2 * share ** 0.5))
+            for rise in (height * share, 0):
+                frame += half
+                obj.location[2] = base_z + rise
+                obj.keyframe_insert(data_path="location", index=2, frame=frame)
+        # Blender's own quadratic easing is exactly a thrown ball: slow at the top, full speed at the ground.
+        curve = next(c for c in _get_action_fcurves(obj.animation_data.action) if c.data_path == "location" and c.array_index == 2)
+        for i, key in enumerate(k for k in curve.keyframe_points if 1 <= k.co.x <= frame):
+            key.interpolation, key.easing = "QUAD", "EASE_IN" if i % 2 else "EASE_OUT"
 
         bpy.context.scene.frame_end = frame
 

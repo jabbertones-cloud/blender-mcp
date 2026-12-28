@@ -340,6 +340,18 @@
           "scripts/live_checks.py",
           "--only",
           "camera_of_a_video"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "advanced"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "bounce"
         ]
       ]
     },
@@ -960,6 +972,18 @@
           "scripts/live_checks.py",
           "--only",
           "perfect_copy"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "advanced"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "bounce"
         ]
       ]
     },
