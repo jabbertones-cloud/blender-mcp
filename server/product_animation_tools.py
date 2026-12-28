@@ -7,7 +7,9 @@ To integrate: import and call register_product_tools(mcp, send_command, format_r
 from the main blender_mcp_server.py
 """
 
+import difflib
 import json
+from pathlib import Path
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 from enum import Enum
@@ -34,6 +36,10 @@ class ProductMaterialPreset(str, Enum):
     leather = "leather"
     silk_satin = "silk_satin"
     white_product = "white_product"
+
+_MATERIAL_HELP = (f"One of {', '.join(p.value for p in ProductMaterialPreset)}, or a measured real material such as Silver, Titanium, Brass, "
+                  "Stainless Steel, Platinum, Car Paint, Porcelain, Ice, Diamond, Pearl, Tire, Skin III or Concrete. A wrong name lists all of them.")
+
 
 class LightingRigPreset(str, Enum):
     product_studio = "product_studio"
@@ -65,7 +71,7 @@ class ResolutionPreset(str, Enum):
 class ProductAnimationInput(BaseModel):
     """Full product animation recipe — sets up everything in one call."""
     object_name: str = Field(..., description="Name of the product object in the scene")
-    material: Optional[ProductMaterialPreset] = Field(default=None, description="Material preset to apply (skip to keep existing)")
+    material: Optional[str] = Field(default=None, description=f"Skip to keep the existing one. {_MATERIAL_HELP}")
     lighting: LightingRigPreset = Field(default=LightingRigPreset.product_studio, description="Lighting rig preset")
     camera_style: CameraStyle = Field(default=CameraStyle.turntable, description="Camera animation style")
     frames: int = Field(default=240, ge=24, le=2400, description="Total animation frames (240=10sec @24fps)")
@@ -89,7 +95,7 @@ class ProductAnimationInput(BaseModel):
 class ProductMaterialInput(BaseModel):
     """Apply a professional product material to an object."""
     object_name: str = Field(..., description="Object to apply material to")
-    preset: ProductMaterialPreset = Field(..., description="Material preset")
+    preset: str = Field(..., description=_MATERIAL_HELP)
     material_name: Optional[str] = Field(default=None, description="Custom material name")
     color_override: Optional[List[float]] = Field(default=None, description="Override base color [R,G,B,A] 0-1")
     roughness_override: Optional[float] = Field(default=None, ge=0, le=1, description="Override roughness")
@@ -184,6 +190,23 @@ MATERIAL_DEFS = {
     "white_product": {"color": [0.95,0.95,0.95,1], "metallic": 0, "roughness": 0.3, "coat_weight": 0.1},
 }
 
+# What instruments measured beats what looks about right: our gold was CSS "gold", with no blue in it at all.
+MEASURED_MATERIALS = json.loads((Path(__file__).resolve().parents[1] / "config" / "measured-materials.json").read_text())["materials"]
+for _preset, _measured in (("gold", "Gold"), ("copper", "Copper"), ("polished_chrome", "Chromium"), ("brushed_aluminum", "Aluminum")):
+    MATERIAL_DEFS[_preset] = {**MEASURED_MATERIALS[_measured], "roughness": MATERIAL_DEFS[_preset]["roughness"]}
+
+
+def material_values(preset):
+    """One of our finishes or a measured material, however it is spelled."""
+    plain = lambda text: "".join(c for c in str(text).casefold() if c.isalnum())
+    known = {plain(name): values for name, values in [*MEASURED_MATERIALS.items(), *MATERIAL_DEFS.items()]}
+    if plain(preset) not in known:
+        names = [*MATERIAL_DEFS, *MEASURED_MATERIALS]
+        close = [n for n in names if plain(preset)[:4] in plain(n)] or difflib.get_close_matches(str(preset), names, 5, 0.4)
+        raise ValueError(f"Unknown material preset '{preset}'. Close names: {', '.join(close) or 'none'}. All: {', '.join(names)}.")
+    return dict(known[plain(preset)])
+
+
 # Lighting rig definitions
 LIGHTING_DEFS = {
     "product_studio": {
@@ -250,7 +273,7 @@ RES_MAP = {
 
 def _gen_material_code(preset_name: str, object_name: str, mat_name: str = None, color_override=None, roughness_override=None, add_imperfections=False):
     """Generate Python code for applying a material preset."""
-    d = MATERIAL_DEFS[preset_name]
+    d = material_values(preset_name)
     mn = mat_name or f"Product_{preset_name}"
     c = color_override or d["color"]
     r = roughness_override if roughness_override is not None else d["roughness"]
@@ -728,7 +751,7 @@ def register_product_tools(mcp_instance, send_command_fn, format_result_fn):
         
         # 1. Material
         if params.material:
-            code = _gen_material_code(params.material.value, params.object_name)
+            code = _gen_material_code(params.material, params.object_name)
             results["material"] = send_command_fn("execute_python", {"code": code})
         
         # 2. Lighting
@@ -766,7 +789,7 @@ def register_product_tools(mcp_instance, send_command_fn, format_result_fn):
             "status": "ok",
             "recipe": f"{params.camera_style.value} animation",
             "object": params.object_name,
-            "material": params.material.value if params.material else "existing",
+            "material": params.material or "existing",
             "lighting": params.lighting.value,
             "camera": params.camera_style.value,
             "frames": params.frames,
@@ -792,9 +815,9 @@ def register_product_tools(mcp_instance, send_command_fn, format_result_fn):
         
         Optional: color/roughness overrides, photorealistic imperfections (fingerprints/dust).
         """
-        d = MATERIAL_DEFS[params.preset.value].copy()
+        d = material_values(params.preset)
         d["object_name"] = params.object_name
-        d["material_name"] = params.material_name or f"Product_{params.preset.value}"
+        d["material_name"] = params.material_name or f"Product_{params.preset}"
         if params.color_override:
             d["color"] = params.color_override
         if params.roughness_override is not None:

@@ -36,6 +36,8 @@ for ADDON_DIR in \
         cp "$ADDON_SRC_DIR/compositor_effects.py" "$ADDON_DIR/compositor_effects.py"
         cp "$ADDON_SRC_DIR/product_compositor.py" "$ADDON_DIR/product_compositor.py"
         cp "$ADDON_SRC_DIR/depsgraph_helpers.py" "$ADDON_DIR/depsgraph_helpers.py"
+        cp "$ADDON_SRC_DIR/infinigen_materials.blend" "$ADDON_SRC_DIR/infinigen_LICENSE.txt" "$ADDON_DIR/"
+        cp "$ADDON_SRC_DIR/human_activity.py" "$ADDON_DIR/human_activity.py"
         echo "✅ Addon installed to: $ADDON_DIR"
         break
     fi

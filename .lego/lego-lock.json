@@ -115,39 +115,43 @@
       "benchmarks": [
         [
           "python3",
-          "tests/benchmark_render_recovery.py"
-        ],
-        [
-          "python3",
-          "tests/benchmark_glb_validation.py"
+          "scripts/donor_bench.py",
+          "metals"
         ]
       ],
       "donor_ids": [
+        "blender-quality-lab",
         "blenderwright-tools",
         "dcc-guided",
-        "blender-quality-lab",
-        "rq-render-jobs",
-        "khronos-glb-validator"
+        "khronos-glb-validator",
+        "physically-based",
+        "rq-render-jobs"
       ],
       "mode": "assembly",
       "path": "server/capability_executor.py",
-      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions. Quality Lab read-only saved-scene inspection binds to the typed five-tool guided interface; no donor Python fix execution. Source-pinned RQ handles queued/background native Blender rendering with canonical schema, no user Python or output paths. GLB exports require independent Khronos spec validation and changed-file postconditions.",
+      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions. Quality Lab read-only saved-scene inspection binds to the typed five-tool guided interface; no donor Python fix execution. Source-pinned RQ handles queued/background native Blender rendering with canonical schema, no user Python or output paths. GLB exports require independent Khronos spec validation and changed-file postconditions. Pass the looked-up values to the Blender handler.",
       "tests": [
         [
           "python3",
-          "-m",
-          "pytest",
-          "tests/test_render_queue.py",
-          "tests/test_render_worker_atomic.py",
-          "-q",
-          "--disable-warnings"
+          "scripts/check_contract.py"
         ],
         [
           "python3",
-          "-m",
-          "pytest",
-          "tests/test_gltf_validator_contract.py",
-          "-q"
+          "scripts/live_checks.py",
+          "--only",
+          "materials"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "measured"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "pattern"
         ]
       ]
     },
@@ -156,24 +160,40 @@
       "benchmarks": [
         [
           "python3",
-          "tests/benchmark_blender_guides.py"
+          "scripts/donor_bench.py",
+          "metals"
         ]
       ],
       "donor_ids": [
         "blenderwright-tools",
-        "dcc-guided"
+        "dcc-guided",
+        "physically-based"
       ],
       "mode": "assembly",
       "path": "server/product_animation_tools.py",
-      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions.",
+      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions. Look finishes and real materials up in the measured table.",
       "tests": [
         [
           "python3",
-          "-m",
-          "pytest",
-          "tests",
-          "-q",
-          "--disable-warnings"
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "materials"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "measured"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "pattern"
         ]
       ]
     },
@@ -234,24 +254,41 @@
       "benchmarks": [
         [
           "python3",
-          "tests/benchmark_blender_guides.py"
+          "scripts/donor_bench.py",
+          "metals"
         ]
       ],
       "donor_ids": [
         "blenderwright-tools",
-        "dcc-guided"
+        "dcc-guided",
+        "infinigen-materials",
+        "physically-based"
       ],
       "mode": "assembly",
       "path": "blender_addon/openclaw_blender_bridge.py",
-      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions.",
+      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions. Load the donor node trees by name, fit them to the object, and put them in the slot that shows.",
       "tests": [
         [
           "python3",
-          "-m",
-          "pytest",
-          "tests",
-          "-q",
-          "--disable-warnings"
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "materials"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "measured"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "pattern"
         ]
       ]
     },
@@ -286,24 +323,40 @@
       "benchmarks": [
         [
           "python3",
-          "tests/benchmark_blender_guides.py"
+          "scripts/donor_bench.py",
+          "metals"
         ]
       ],
       "donor_ids": [
         "blenderwright-tools",
-        "dcc-guided"
+        "dcc-guided",
+        "infinigen-materials"
       ],
-      "mode": "glue",
+      "mode": "assembly",
       "path": "install_addon.sh",
-      "purpose": "Connect the existing add-on installation path to the actual selected Blender executable and ship native helper sidecars.",
+      "purpose": "Connect the existing add-on installation path to the actual selected Blender executable and ship native helper sidecars. Install the library and its licence beside the add-on.",
       "tests": [
         [
           "python3",
-          "-m",
-          "pytest",
-          "tests",
-          "-q",
-          "--disable-warnings"
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "materials"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "measured"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "pattern"
         ]
       ]
     },
@@ -312,24 +365,40 @@
       "benchmarks": [
         [
           "python3",
-          "tests/benchmark_blender_guides.py"
+          "scripts/donor_bench.py",
+          "metals"
         ]
       ],
       "donor_ids": [
         "blenderwright-tools",
-        "dcc-guided"
+        "dcc-guided",
+        "infinigen-materials"
       ],
-      "mode": "glue",
+      "mode": "assembly",
       "path": "setup.sh",
-      "purpose": "Connect the existing add-on installation path to the actual selected Blender executable and ship native helper sidecars.",
+      "purpose": "Connect the existing add-on installation path to the actual selected Blender executable and ship native helper sidecars. Install the library and its licence beside the add-on.",
       "tests": [
         [
           "python3",
-          "-m",
-          "pytest",
-          "tests",
-          "-q",
-          "--disable-warnings"
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "materials"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "measured"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "pattern"
         ]
       ]
     },
@@ -617,6 +686,207 @@
           "-q"
         ]
       ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "metals"
+        ]
+      ],
+      "donor_ids": [
+        "infinigen-materials"
+      ],
+      "mode": "assembly",
+      "path": "scripts/bake_infinigen_materials.py",
+      "purpose": "Rebuild the library from the donor generators.",
+      "tests": [
+        [
+          "python3",
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "materials"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "measured"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "pattern"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "metals"
+        ]
+      ],
+      "donor_ids": [
+        "physically-based"
+      ],
+      "mode": "assembly",
+      "path": "scripts/update_measured_materials.py",
+      "purpose": "Rebuild the measured table from the donor data.",
+      "tests": [
+        [
+          "python3",
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "materials"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "measured"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "pattern"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "metals"
+        ]
+      ],
+      "donor_ids": [
+        "physically-based"
+      ],
+      "mode": "assembly",
+      "path": "scripts/generate_capability_schemas.py",
+      "purpose": "Regenerate schemas without dropping three hand-added capabilities.",
+      "tests": [
+        [
+          "python3",
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "materials"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "measured"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "pattern"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "metals"
+        ]
+      ],
+      "donor_ids": [
+        "infinigen-materials",
+        "physically-based"
+      ],
+      "mode": "assembly",
+      "path": "scripts/live_checks.py",
+      "purpose": "Checks for the faults these swaps fixed.",
+      "tests": [
+        [
+          "python3",
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "materials"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "measured"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "pattern"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "metals"
+        ]
+      ],
+      "donor_ids": [
+        "physically-based"
+      ],
+      "mode": "assembly",
+      "path": "scripts/donor_bench.py",
+      "purpose": "Baseline against donor, for the gate.",
+      "tests": [
+        [
+          "python3",
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "materials"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "measured"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "pattern"
+        ]
+      ]
     }
   ],
   "donors": [
@@ -704,6 +974,30 @@
       "rationale": "Invoke the existing Khronos Node validateBytes API after canonical .glb export; fail closed on nonzero spec errors, stale output, absent assets or validator faults.",
       "repository": "KhronosGroup/glTF-Validator",
       "url": "https://github.com/KhronosGroup/glTF-Validator/blob/602c54043ba66856b2e68c40fdf2bced975cdb8a/node/README.md"
+    },
+    {
+      "commit": "3a33ea7191a9cece395eb572ee6136643b3c2a80",
+      "fabric_claim": "Fabric NOT_RUN: on Dec 28 its GitHub lane stopped with \"Cannot find module src/dossier.ts\" on its own main 7674f16. Source read directly.",
+      "fabric_job_id": "NOT_RUN",
+      "fabric_project": "blender-mcp",
+      "fabric_status": "reported",
+      "id": "infinigen-materials",
+      "license": "BSD-3-Clause",
+      "rationale": "Wood, marble and concrete node trees from its own generators, saved as data. Recognised by CLIP better than ours on the same render: .74 to 1.00, .93 to 1.00, .18 to .70. Released Dec 9 2026.",
+      "repository": "princeton-vl/infinigen",
+      "url": "https://github.com/princeton-vl/infinigen/tree/3a33ea7191a9cece395eb572ee6136643b3c2a80/src/infinigen/assets/materials"
+    },
+    {
+      "commit": "7fc6971e2b48141b257159de4cb3885458e0d1f4",
+      "fabric_claim": "Fabric NOT_RUN: on Dec 28 its GitHub lane stopped with \"Cannot find module src/dossier.ts\" on its own main 7674f16. Source read directly.",
+      "fabric_job_id": "NOT_RUN",
+      "fabric_project": "blender-mcp",
+      "fabric_status": "reported",
+      "id": "physically-based",
+      "license": "CC0-1.0",
+      "rationale": "Measured material values with sources. Closer than ours to independent n,k measurements for all four metals compared. Updated Dec 22 2026.",
+      "repository": "AntonPalmqvist/physically-based-api",
+      "url": "https://github.com/AntonPalmqvist/physically-based-api/tree/7fc6971e2b48141b257159de4cb3885458e0d1f4/data/materials"
     }
   ],
   "research_evidence": {
