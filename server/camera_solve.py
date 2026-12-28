@@ -26,6 +26,26 @@ def _upright(right, up, look):
     return np.stack([np.cross(y, z), y, z])
 
 
+def _floor(points, near: float):
+    """The floor as (up, a point on it): a nearly level plane that holds a tenth of the points and has hardly any below it. None if the clip shows no such thing."""
+    import numpy as np
+    pick, best = np.random.default_rng(0), None
+    for a, b, c in points[pick.integers(0, len(points), (3000, 3))]:
+        up = np.cross(b - a, c - a)
+        size = np.linalg.norm(up)
+        if size < 1e-9 or abs(up[2]) < 0.94 * size:  # more than 20 degrees from level is a wall or a roof
+            continue
+        above = (points - a) @ (up / math.copysign(size, up[2]))
+        on = abs(above) < near
+        if on.sum() > (0.1 * len(points) if best is None else best.sum()) and (above < -near).sum() < 0.03 * len(points):
+            best = on
+    if best is None:
+        return None
+    middle = points[best].mean(0)
+    up = np.linalg.svd(points[best] - middle, full_matrices=False)[2][2]
+    return math.copysign(1, up[2]) * up, middle
+
+
 def solve(path: str, camera_height: float = 1.6) -> dict:
     try:
         import imageio_ffmpeg
@@ -68,9 +88,17 @@ def solve(path: str, camera_height: float = 1.6) -> dict:
         error = model.compute_mean_reprojection_error()
     world = _upright(turn[:, 0], -turn[:, 1], turn[:, 2])
     place, points = place @ world.T, points @ world.T
-    ground = np.percentile(points[:, 2], 3)
-    height = place[:, 2].mean() - ground
     away = np.median(np.linalg.norm(points - place.mean(0), axis=1))
+    floor = _floor(points, 0.01 * away)
+    if floor is not None:  # a floor says better which way is up than the camera does
+        up, spot = floor
+        ahead = np.array([0, 1, 0]) - up[1] * up
+        ahead /= np.linalg.norm(ahead)
+        level = np.stack([np.cross(ahead, up), ahead, up])
+        world, place, points, ground = level @ world, place @ level.T, points @ level.T, up @ spot
+    else:
+        ground = np.percentile(points[:, 2], 3)
+    height = place[:, 2].mean() - ground
     scale = camera_height / height if height > 0.05 * away else 5.0 / away  # a view from below shows no ground: put things 5 m away
     origin = np.array([*np.median(points[:, :2], axis=0), ground])
     axes = turn @ world.T
@@ -80,4 +108,4 @@ def solve(path: str, camera_height: float = 1.6) -> dict:
     points = (points - origin) * scale
     points = points[:: max(1, len(points) // 3000)]
     return {"keys": keys, "points": points.round(4).tolist(), "lens_mm": round(36.0 * lens.mean_focal_length() / lens.width, 3), "size": list(facts["source_size"]),
-            "fps": facts["fps"], "frames": count, "tried": used, "error_px": round(float(error), 3)}
+            "fps": facts["fps"], "frames": count, "tried": used, "floor": floor is not None, "error_px": round(float(error), 3)}

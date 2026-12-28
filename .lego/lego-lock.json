@@ -60,13 +60,15 @@
       "benchmarks": [
         [
           "python3",
-          "tests/benchmark_render_recovery.py"
+          "scripts/donor_bench.py",
+          "camera"
         ]
       ],
       "donor_ids": [
-        "dcc-guided",
         "asedias-recipes",
         "blender-quality-lab",
+        "colmap-camera",
+        "dcc-guided",
         "rq-render-jobs"
       ],
       "mode": "assembly",
@@ -75,12 +77,13 @@
       "tests": [
         [
           "python3",
-          "-m",
-          "pytest",
-          "tests/test_render_queue.py",
-          "tests/test_render_worker_atomic.py",
-          "-q",
-          "--disable-warnings"
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "camera_of_a_video"
         ]
       ]
     },
@@ -117,11 +120,17 @@
           "python3",
           "scripts/donor_bench.py",
           "metals"
+        ],
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "camera"
         ]
       ],
       "donor_ids": [
         "blender-quality-lab",
         "blenderwright-tools",
+        "colmap-camera",
         "dcc-guided",
         "khronos-glb-validator",
         "physically-based",
@@ -152,6 +161,12 @@
           "scripts/live_checks.py",
           "--only",
           "pattern"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "camera_of_a_video"
         ]
       ]
     },
@@ -162,10 +177,16 @@
           "python3",
           "scripts/donor_bench.py",
           "metals"
+        ],
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "camera"
         ]
       ],
       "donor_ids": [
         "blenderwright-tools",
+        "colmap-camera",
         "dcc-guided",
         "physically-based"
       ],
@@ -194,6 +215,12 @@
           "scripts/live_checks.py",
           "--only",
           "pattern"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "camera_of_a_video"
         ]
       ]
     },
@@ -256,10 +283,16 @@
           "python3",
           "scripts/donor_bench.py",
           "metals"
+        ],
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "camera"
         ]
       ],
       "donor_ids": [
         "blenderwright-tools",
+        "colmap-camera",
         "dcc-guided",
         "infinigen-materials",
         "physically-based"
@@ -289,6 +322,12 @@
           "scripts/live_checks.py",
           "--only",
           "pattern"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "camera_of_a_video"
         ]
       ]
     },
@@ -830,9 +869,15 @@
           "python3",
           "scripts/donor_bench.py",
           "metals"
+        ],
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "camera"
         ]
       ],
       "donor_ids": [
+        "colmap-camera",
         "infinigen-materials",
         "physically-based"
       ],
@@ -861,6 +906,12 @@
           "scripts/live_checks.py",
           "--only",
           "pattern"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "camera_of_a_video"
         ]
       ]
     },
@@ -871,9 +922,15 @@
           "python3",
           "scripts/donor_bench.py",
           "metals"
+        ],
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "camera"
         ]
       ],
       "donor_ids": [
+        "colmap-camera",
         "physically-based"
       ],
       "mode": "assembly",
@@ -901,6 +958,70 @@
           "scripts/live_checks.py",
           "--only",
           "pattern"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "camera_of_a_video"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "camera"
+        ]
+      ],
+      "donor_ids": [
+        "colmap-camera",
+        "imageio-ffmpeg"
+      ],
+      "mode": "assembly",
+      "path": "server/camera_solve.py",
+      "purpose": "Hand a clip to COLMAP and turn its answer the right way up for Blender.",
+      "tests": [
+        [
+          "python3",
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "camera_of_a_video"
+        ]
+      ]
+    },
+    {
+      "apple_refs": [],
+      "benchmarks": [
+        [
+          "python3",
+          "scripts/donor_bench.py",
+          "camera"
+        ]
+      ],
+      "donor_ids": [
+        "colmap-camera",
+        "imageio-ffmpeg"
+      ],
+      "mode": "assembly",
+      "path": "server/reference_loop.py",
+      "purpose": "Remove the camera stub that answered without solving.",
+      "tests": [
+        [
+          "python3",
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "camera_of_a_video"
         ]
       ]
     }
@@ -1014,6 +1135,30 @@
       "rationale": "Measured material values with sources. Closer than ours to independent n,k measurements for all four metals compared. Updated Dec 22 2026.",
       "repository": "AntonPalmqvist/physically-based-api",
       "url": "https://github.com/AntonPalmqvist/physically-based-api/tree/7fc6971e2b48141b257159de4cb3885458e0d1f4/data/materials"
+    },
+    {
+      "commit": "1ed9d446cf5ee957b38515adc03089d4993be518",
+      "fabric_claim": "Fabric: repository alive, bound to this commit. Licence file not recognised by Fabric; BSD-3-Clause read in the package metadata. Not a measurement.",
+      "fabric_job_id": "662a57d2-1c6f-4e1b-83aa-bc09002089fc",
+      "fabric_project": "blender-mcp",
+      "fabric_status": "reported",
+      "id": "colmap-camera",
+      "license": "BSD-3-Clause",
+      "rationale": "Installed as pycolmap 4.2.1. Finds the camera of 36 of 36 frames in three clips where ours found none; mean path error 0.9 to 4.7 mm.",
+      "repository": "colmap/colmap",
+      "url": "https://github.com/colmap/colmap/tree/1ed9d446cf5ee957b38515adc03089d4993be518/src/pycolmap"
+    },
+    {
+      "commit": "06bfcb1c45363066dea2c02ab0dda2999642d5a3",
+      "fabric_claim": "Fabric named the repository as a donor and did not pull it (repository limit of the job). Source and BSD-2-Clause licence read directly. Not a measurement.",
+      "fabric_job_id": "662a57d2-1c6f-4e1b-83aa-bc09002089fc",
+      "fabric_project": "blender-mcp",
+      "fabric_status": "reported",
+      "id": "imageio-ffmpeg",
+      "license": "BSD-2-Clause",
+      "rationale": "Installs a working ffmpeg on every platform, which cuts the frames COLMAP reads.",
+      "repository": "imageio/imageio-ffmpeg",
+      "url": "https://github.com/imageio/imageio-ffmpeg/tree/06bfcb1c45363066dea2c02ab0dda2999642d5a3"
     }
   ],
   "research_evidence": {

@@ -392,8 +392,8 @@ def _solve_camera(key: str, args: dict, send_command, steps: list) -> dict:
         return {"workflow": key, "status": "failed", "steps": steps, "error": built["error"]}
     reference_loop.set_camera("solved")
     return {"workflow": key, "status": "ok", "steps": steps, "camera": built, "lens_mm": found["lens_mm"], "solved_frames": len(found["keys"]),
-            "tried_frames": found["tried"], "error_px": found["error_px"],
-            "advice": "Size is a guess from camera_height in metres. Place objects on the points of 'SolvedPoints', which do not render."}
+            "tried_frames": found["tried"], "error_px": found["error_px"], "floor_found": found["floor"],
+            "advice": "Size is a guess from camera_height in metres" + ("; the floor is at height 0. " if found["floor"] else ", and no floor was seen, so check the size and the level against something you know. ") + "Place objects on the points of 'SolvedPoints', which do not render."}
 
 
 def _is_video_path(path: str) -> bool:
