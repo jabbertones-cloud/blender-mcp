@@ -297,24 +297,40 @@
       "benchmarks": [
         [
           "python3",
-          "tests/benchmark_blender_guides.py"
+          "scripts/donor_bench.py",
+          "metals"
         ]
       ],
       "donor_ids": [
         "blenderwright-tools",
-        "dcc-guided"
+        "dcc-guided",
+        "physically-based"
       ],
       "mode": "assembly",
       "path": "blender_addon/quality_handlers.py",
-      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions.",
+      "purpose": "Reuse existing Blender handlers and official bpy compositor API while preserving schema validation, fast-preview configuration recovery and visual postconditions. Set the measured edge colour on the shader.",
       "tests": [
         [
           "python3",
-          "-m",
-          "pytest",
-          "tests",
-          "-q",
-          "--disable-warnings"
+          "scripts/check_contract.py"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "materials"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "measured"
+        ],
+        [
+          "python3",
+          "scripts/live_checks.py",
+          "--only",
+          "pattern"
         ]
       ]
     },

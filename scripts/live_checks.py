@@ -152,6 +152,9 @@ def metals_have_measured_colours(lab):
         got = lab.blender(lambda: tuple(principled("Cube").inputs["Base Color"].default_value[:3]))
         expect(max(abs(a - b) for a, b in zip(got, want)) < 0.12, f"{preset} is {[round(v, 2) for v in got]}, measured {want} ({result.get('error')}): "
                                                                   "take it from config/measured-materials.json.")
+    lab.mcp.run("product.material", object_name="Cube", preset="Chromium", add_imperfections=True)
+    edge = lab.blender(lambda: principled("Cube").inputs["Specular Tint"].default_value[0])
+    expect(edge < 0.9, f"The measured edge colour never reached Blender (tint {edge}): set it in quality_handlers.handle_product_material.")
 
 
 @check

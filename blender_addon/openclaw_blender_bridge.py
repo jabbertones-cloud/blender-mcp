@@ -7898,8 +7898,6 @@ def handle_product_material(params):
             bsdf.inputs['Transmission'].default_value = params["transmission"]
     if "ior" in params:
         bsdf.inputs['IOR'].default_value = params["ior"]
-    if "specular_tint" in params:  # the colour a metal keeps at grazing angles
-        bsdf.inputs['Specular Tint'].default_value = params["specular_tint"]
     if "coat_weight" in params:
         if 'Coat Weight' in bsdf.inputs:
             bsdf.inputs['Coat Weight'].default_value = params["coat_weight"]
