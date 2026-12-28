@@ -993,7 +993,7 @@
     },
     {
       "commit": "3a33ea7191a9cece395eb572ee6136643b3c2a80",
-      "fabric_claim": "Fabric NOT_RUN: on Dec 28 its GitHub lane stopped with \"Cannot find module src/dossier.ts\" on its own main 7674f16. Source read directly.",
+      "fabric_claim": "Fabric NOT_RUN as evidence: on Dec 28 one job stopped because its GitHub part was not found, a second finished without a GitHub sign-in and judged its own evidence not sufficient. Source and licence read directly at the pinned commit.",
       "fabric_job_id": "NOT_RUN",
       "fabric_project": "blender-mcp",
       "fabric_status": "reported",
@@ -1005,7 +1005,7 @@
     },
     {
       "commit": "7fc6971e2b48141b257159de4cb3885458e0d1f4",
-      "fabric_claim": "Fabric NOT_RUN: on Dec 28 its GitHub lane stopped with \"Cannot find module src/dossier.ts\" on its own main 7674f16. Source read directly.",
+      "fabric_claim": "Fabric NOT_RUN as evidence: on Dec 28 one job stopped because its GitHub part was not found, a second finished without a GitHub sign-in and judged its own evidence not sufficient. Source and licence read directly at the pinned commit.",
       "fabric_job_id": "NOT_RUN",
       "fabric_project": "blender-mcp",
       "fabric_status": "reported",
