@@ -253,6 +253,26 @@ def orbit_from_advanced_animation_is_linear(lab):
 
 
 @check
+def advanced_orbit_circles_its_target(lab):
+    lab.blender(lambda: setattr(bpy.data.objects["Cube"], "location", (4, 3, 1)))
+    lab.mcp.run("animation.advanced", action="turntable", target="Cube", frames=24, radius=5, height=3)
+    path = lab.blender(lambda: track("TurntableCam", range(1, 26)))
+    away = [math.dist(p[:2], (4, 3)) for p in path]
+    expect(max(away) - min(away) < 0.01 and abs(away[0] - 5) < 0.01, f"The camera is {min(away):.1f} to {max(away):.1f} m from a cube at (4, 3): put the pivot on the target.")
+    expect(path[0] != path[23] and path[0] == path[24], "The last frame repeats the first, so the loop stutters: key the full turn one frame after the end.")
+
+
+@check
+def bounce_falls_like_a_ball(lab):
+    result = lab.mcp.run("animation.advanced", action="bounce", object_name="Cube", height=3, bounces=3)
+    last = result["result"]["frames"]
+    z = [p[2] for p in lab.blender(lambda: track("Cube", range(1, last + 1)))]
+    pulls = [z[i - 1] - 2 * z[i] + z[i + 1] for i in range(1, len(z) - 1) if min(z[i - 1:i + 2]) > 0.001]  # change of speed, in the air
+    expect(max(pulls) < 0 and max(pulls) / min(pulls) > 0.7, f"The pull on the ball goes from {min(pulls):.3f} to {max(pulls):.3f} m a frame; gravity is constant. Use Blender's QUAD easing, "
+                                                             "and make lower bounces shorter.")
+
+
+@check
 def motion_spec_animates(lab):
     result = lab.mcp.run("workflow.motion_from_video", object_name="Cube", motion_spec={"keyframes": [
         {"frame": 1, "location": [0, 0, 0]}, {"frame": 24, "location": [5, 0, 3]}]})
