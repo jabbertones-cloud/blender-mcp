@@ -14,7 +14,6 @@ from server.capability_registry import registry, Capability
 from server.product_animation_tools import (
     LIGHTING_DEFS,
     material_values,
-    _gen_libmv_solve_code,
     _gen_auto_weights_code,
 )
 from server.spatial_tools import _format_ascii_floor_plan, _load_dimensions_db, _resolve_alias, parse_placement_instruction
@@ -40,7 +39,7 @@ WORKFLOW_SCHEMAS: Dict[str, dict] = {
     "workflow.reference_score": {"type": "object", "properties": {"output_path": {"type": "string"}, "render_path": {"type": "string", "description": "Score this existing picture instead of rendering a new one."}, "allow_unsolved": {"type": "boolean", "default": False}, "preview": {"type": "boolean", "description": "Fast draft score; set false to score the final-quality render."}}, "additionalProperties": False},
     "workflow.reference_score_sequence": {"type": "object", "required": ["frames", "reference_frames"], "properties": {"frames": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Rendered frame files, in order."}, "reference_frames": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Reference frame files, one for each rendered frame, in the same order."}, "allow_unsolved": {"type": "boolean", "default": False}}, "additionalProperties": False},
     "workflow.reference_correct": {"type": "object", "properties": {"metrics": {"type": "object"}}, "additionalProperties": False},
-    "workflow.reference_camera_solve": {"type": "object", "properties": {"path": {"type": "string"}}, "additionalProperties": False},
+    "workflow.reference_camera_solve": {"type": "object", "properties": {"path": {"type": "string", "description": "Video file. Default: the attached motion_plate."}, "camera_height": {"type": "number", "exclusiveMinimum": 0, "default": 1.6, "description": "Metres from the ground to the camera. It sets the size of everything."}}, "additionalProperties": False},
     "workflow.image_to_asset": {"type": "object", "properties": {"image_url": {"type": "string"}, "filepath": {"type": "string"}, "keyword": {"type": "string"}, "prompt": {"type": "string"}, "format": {"type": "string"}}, "additionalProperties": False},
     "workflow.character_from_image": {"type": "object", "properties": {"image_url": {"type": "string"}, "filepath": {"type": "string"}, "keyword": {"type": "string"}, "mixamo_fbx": {"type": "string"}}, "additionalProperties": False},
     "workflow.match_reference_lighting": {"type": "object", "properties": {"hdri_path": {"type": ["string", "null"]}, "hdri_strength": {"type": "number"}, "preset": {"type": "string"}, "keyword": {"type": "string"}, "asset_id": {"type": "string"}, "prompt": {"type": "string"}}, "additionalProperties": False},
@@ -82,11 +81,11 @@ WORKFLOW_DESCRIPTIONS = {
     "workflow.reference_score": "Render a still and measure it against the attached reference: PSNR, SSIM, colour difference, brightness ratio, and the three regions that differ most.",
     "workflow.reference_score_sequence": "Compare a rendered animation with a reference animation frame by frame, including how much each moves. The worst frame is the verdict.",
     "workflow.reference_correct": "Map failing score metrics to the next typed capability key. Does not auto-execute repair.",
-    "workflow.reference_camera_solve": "Solve camera from a video plate with allowlisted Blender libmv. Stills stay unsupported.",
+    "workflow.reference_camera_solve": "Copy the camera of a video: position, direction and lens for every frame, built in Blender with keys, plus points to place objects on. The camera has to travel in the clip.",
     "workflow.image_to_asset": "Free mesh: local file, self-hosted TRELLIS.2/TripoSR worker, mapped Poly Haven CC0 models, optional Sketchfab downloadable. No paid generation APIs.",
     "workflow.character_from_image": "Free character: CC0/local mesh, Blender automatic weights, MIXAMO_FBX_PATH or mixamo_fbx. No Tripo.",
     "workflow.match_reference_lighting": "Apply a mapped Poly Haven HDRI then product lighting. CC0, no paid APIs.",
-    "workflow.motion_from_video": "Compile a motion_spec to keyframes, or run allowlisted libmv detect/track/solve on a video plate.",
+    "workflow.motion_from_video": "Compile a motion_spec to keyframes, or copy the camera move of a video (as workflow.reference_camera_solve).",
     "workflow.motion_qa": "Numeric foot-skate and pop checks from evaluated bone samples. No VLM.",
     "workflow.image_to_scene": "Free hero import, HDRI lighting match, shadow catcher, camera. Not photogrammetry.",
     "workflow.viewport_multiview": "Look at the scene from several sides in one call: front, back, left, right, top, iso. Each view frames all visible geometry.",
@@ -378,6 +377,25 @@ def _require_safe_path(value: str, field: str) -> str:
     return value
 
 
+def _solve_camera(key: str, args: dict, send_command, steps: list) -> dict:
+    """Work the camera out here, then build it in Blender with a key on every solved frame."""
+    from server import camera_solve, reference_loop
+    path = str(args.get("path") or reference_loop.get_state()["paths"].get("motion_plate") or "")
+    if not _is_video_path(path) or not os.path.isfile(path):
+        return {"workflow": key, "status": "failed", "steps": steps, "error": (
+            f"Pass the full path of a video ({', '.join(sorted(_VIDEO_EXT))}); got '{path}'. For a single picture, match it with scene.camera and workflow.reference_score.")}
+    found = camera_solve.solve(path, float(args.get("camera_height", 1.6)))
+    if _has_error(found):
+        return {"workflow": key, "status": "failed", "steps": steps, "error": found["error"]}
+    built = send_command("solved_camera", {k: found[k] for k in ("keys", "points", "lens_mm", "size", "fps", "frames")})
+    if _has_error(built):
+        return {"workflow": key, "status": "failed", "steps": steps, "error": built["error"]}
+    reference_loop.set_camera("solved")
+    return {"workflow": key, "status": "ok", "steps": steps, "camera": built, "lens_mm": found["lens_mm"], "solved_frames": len(found["keys"]),
+            "tried_frames": found["tried"], "error_px": found["error_px"],
+            "advice": "Size is a guess from camera_height in metres. Place objects on the points of 'SolvedPoints', which do not render."}
+
+
 def _is_video_path(path: str) -> bool:
     lower = path.lower()
     return any(lower.endswith(ext) for ext in _VIDEO_EXT)
@@ -529,21 +547,7 @@ def _execute_recreate(key: str, args: dict, send_command, steps: list, run, fail
         return {"workflow": key, "status": "ok", "steps": steps, **mapped}
 
     if key == "workflow.reference_camera_solve":
-        plate = str(args.get("path") or reference_loop.get_state()["paths"].get("motion_plate") or "")
-        if plate and _is_video_path(plate):
-            clip_path = _require_safe_path(plate, "path")
-            result = send_command("execute_python", {"code": _gen_libmv_solve_code(clip_path)})
-            payload = result.get("data", result) if isinstance(result, dict) else result
-            if _has_error(result):
-                return {"workflow": key, "status": "failed", "steps": steps, "result": result}
-            status = "ok"
-            if isinstance(payload, dict) and payload.get("status") == "blocked":
-                status = "blocked"
-            elif isinstance(payload, dict) and payload.get("is_valid"):
-                reference_loop.set_camera("solved")
-            return {"workflow": key, "status": status, "steps": steps, "libmv": payload}
-        solved = reference_loop.camera_solve(args)
-        return {"workflow": key, "steps": steps, **solved}
+        return _solve_camera(key, args, send_command, steps)
 
     if key == "workflow.reference_score":
         state = reference_loop.get_state()
@@ -637,20 +641,7 @@ def _execute_recreate(key: str, args: dict, send_command, steps: list, run, fail
                 if not run("animation.keyframe", op, observe_visual=False):
                     return fail()
             return {"workflow": key, "status": "ok", "steps": steps, "keyframes": ops}
-        plate = str(args.get("path") or reference_loop.get_state()["paths"].get("motion_plate") or "")
-        if not plate:
-            return {"workflow": key, "status": "failed", "error": "video path required", "steps": steps}
-        clip_path = _require_safe_path(plate, "path")
-        result = send_command("execute_python", {"code": _gen_libmv_solve_code(clip_path)})
-        if _has_error(result):
-            return {"workflow": key, "status": "failed", "steps": steps, "result": result}
-        payload = result.get("data", result) if isinstance(result, dict) else result
-        status = "ok"
-        if isinstance(payload, dict) and payload.get("status") == "blocked":
-            status = "blocked"
-        elif isinstance(payload, dict) and payload.get("is_valid"):
-            reference_loop.set_camera("solved")
-        return {"workflow": key, "status": status, "steps": steps, "libmv": payload}
+        return _solve_camera(key, args, send_command, steps)
 
     if key == "workflow.character_from_image":
         imported = _free_import_mesh(args, send_command, steps, str(args.get("keyword") or "character"))

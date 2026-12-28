@@ -8020,6 +8020,35 @@ def _page_rows(rows, params, default_limit=250, max_limit=5000):
     return page, {"offset": offset, "limit": limit, "total": total, "next_offset": next_offset}
 
 
+def handle_solved_camera(params):
+    """Build the camera that server/camera_solve.py found in a video, with a key on every solved frame, and the points it saw."""
+    scene, (width, height) = bpy.context.scene, params["size"]
+    points = bpy.data.meshes.new("SolvedPoints")
+    points.from_pydata(params["points"], [], [])
+    cloud = bpy.data.objects.new("SolvedPoints", points)
+    cloud.hide_render = True
+    lens = bpy.data.cameras.new("SolvedCamera")
+    lens.sensor_fit, lens.sensor_width, lens.lens = "HORIZONTAL", 36.0, params["lens_mm"]
+    camera = bpy.data.objects.new("SolvedCamera", lens)
+    camera.rotation_mode = "QUATERNION"
+    for obj in (cloud, camera):
+        scene.collection.objects.link(obj)
+    last = None
+    for key in params["keys"]:
+        turn = Matrix(key["axes"]).transposed().to_quaternion()
+        if last is not None and turn.dot(last) < 0:
+            turn.negate()  # the same direction written the other way would spin the camera between keys
+        camera.location, camera.rotation_quaternion, last = key["location"], turn, turn
+        camera.keyframe_insert("location", frame=key["frame"])
+        camera.keyframe_insert("rotation_quaternion", frame=key["frame"])
+    scene.camera = camera
+    scene.frame_start, scene.frame_end = 1, params["frames"]
+    scene.render.fps = max(1, round(params["fps"]))
+    scene.render.fps_base = scene.render.fps / params["fps"]
+    scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = width, height, 100
+    return {"camera": camera.name, "points": cloud.name, "keys": len(params["keys"]), "frames": [1, params["frames"]], "resolution": [width, height]}
+
+
 def handle_scene_context(params):
     """Fast structured entry point for the current Blender context."""
     scene = bpy.context.scene
@@ -8384,6 +8413,7 @@ HANDLERS = {
     "product_render_setup": handle_product_render_setup,
     "ping": handle_ping,
     "scene_context": handle_scene_context,
+    "solved_camera": handle_solved_camera,
     "scene_inspect": handle_scene_inspect,
     "mesh_inspect": handle_mesh_inspect,
     "rna_search": handle_rna_search,

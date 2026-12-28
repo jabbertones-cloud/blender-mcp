@@ -17,3 +17,7 @@ Pillow==13.0.0
 
 # BSD-3-Clause incremental JSON parser for bounded-memory Blender Replay evidence.
 ijson==3.5.1
+
+# BSD-3-Clause COLMAP: the camera of a video clip. BSD-2-Clause wheel of ffmpeg: its frames.
+pycolmap==4.2.1
+imageio-ffmpeg==0.8.2
