@@ -993,8 +993,8 @@
     },
     {
       "commit": "3a33ea7191a9cece395eb572ee6136643b3c2a80",
-      "fabric_claim": "Fabric NOT_RUN as evidence: on Dec 28 one job stopped because its GitHub part was not found, a second finished without a GitHub sign-in and judged its own evidence not sufficient. Source and licence read directly at the pinned commit.",
-      "fabric_job_id": "NOT_RUN",
+      "fabric_claim": "Fabric: repository alive, bound to this commit, BSD-3-Clause licence resolved. Not a measurement.",
+      "fabric_job_id": "662a57d2-1c6f-4e1b-83aa-bc09002089fc",
       "fabric_project": "blender-mcp",
       "fabric_status": "reported",
       "id": "infinigen-materials",
@@ -1005,8 +1005,8 @@
     },
     {
       "commit": "7fc6971e2b48141b257159de4cb3885458e0d1f4",
-      "fabric_claim": "Fabric NOT_RUN as evidence: on Dec 28 one job stopped because its GitHub part was not found, a second finished without a GitHub sign-in and judged its own evidence not sufficient. Source and licence read directly at the pinned commit.",
-      "fabric_job_id": "NOT_RUN",
+      "fabric_claim": "Fabric: repository alive, bound to this commit, README resolved. Licence file not recognised by Fabric; CC0-1.0 read in the repository. Not a measurement.",
+      "fabric_job_id": "662a57d2-1c6f-4e1b-83aa-bc09002089fc",
       "fabric_project": "blender-mcp",
       "fabric_status": "reported",
       "id": "physically-based",
@@ -1025,12 +1025,12 @@
       "sha256": "544fb636190a3b6d0f77b1e537ff9f85d12b1b236855654c7c2f84afe52a2c94"
     },
     "fabric": {
-      "artifact_path": ".lego/research/fabric_glb_20261106.json",
-      "job_id": "fdafb366-0f0f-405f-871c-c94f65e84ff5",
+      "artifact_path": ".lego/research/fabric_donors_20261228.json",
+      "job_id": "662a57d2-1c6f-4e1b-83aa-bc09002089fc",
       "mode": "research_job",
       "project": "blender-mcp",
-      "query": "Single pinned Khronos glTF-Validator source dependency for Blender MCP GLB output; validateBytes, issues, Apache-2.0 and invalid exports",
-      "sha256": "a2ac9b95298be3ccf2865333ee6aa0af4ca7b1ad74ad0502d21da6099a8f9f19"
+      "query": "Source-pinned donors for Blender MCP: princeton-vl/infinigen wood, marble and concrete shader generators (BSD-3-Clause), AntonPalmqvist/physically-based-api measured material values (CC0-1.0), colmap/colmap pycolmap incremental_mapping camera solve from video frames (BSD-3-Clause), imageio/imageio-ffmpeg frame extraction (BSD-2-Clause)",
+      "sha256": "511faa774a3497f194ed78ead86d27c3c675174ee1d8384df97113a5ae664a27"
     },
     "github_research": {
       "artifact_path": ".lego/research/github_glb_20261106.json",
